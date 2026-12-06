@@ -81,7 +81,7 @@ declare global {
         getState(): Promise<{ enabled: boolean; port: number; baseUrl: string; token?: string; rendererReady: boolean }>
         configure(enabled: boolean, port: number): Promise<{ enabled: boolean; port: number; baseUrl: string; token?: string; rendererReady: boolean }>
         regenerateToken(): Promise<{ enabled: boolean; port: number; baseUrl: string; token?: string; rendererReady: boolean }>
-        onRequest(callback: (request: { id: string; operation: 'guide' | 'openapi' | 'list-pages' | 'get-page' | 'create-proposal' | 'list-proposals' | 'get-proposal'; payload: unknown }) => void): () => void
+        onRequest(callback: (request: { id: string; operation: 'guide' | 'openapi' | 'list-notebooks' | 'list-pages' | 'get-page' | 'create-proposal' | 'list-proposals' | 'get-proposal'; payload: unknown }) => void): () => void
         respond(response: { id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }): void
       }
       ai: {

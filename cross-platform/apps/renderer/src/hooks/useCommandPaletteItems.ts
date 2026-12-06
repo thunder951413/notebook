@@ -1,5 +1,5 @@
 import { openFullTextSearch } from '../search/FullTextSearch'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { PaletteItem } from '../CommandPalette'
 import type { NotebookSummary, PageSummary } from '../model'
@@ -11,6 +11,7 @@ import type { OpenPageOptions } from './usePageNavigation'
 export const syncLabels = { offline: '仅保存在本机', syncing: '正在同步', synced: '同步完成', conflict: '同步冲突', error: '同步失败' } as const
 
 export interface CommandPaletteOptions {
+  open?: boolean
   syncState: keyof typeof syncLabels
   currentSection: { id: string; name: string } | undefined
   activeArea: string
@@ -36,6 +37,9 @@ export interface CommandPaletteOptions {
   syncNow: (options?: { signal?: AbortSignal; force?: boolean; mode?: LegacySyncMode; scope?: { pageId: string } }) => Promise<boolean>
   chooseImport: () => void
   runExport: () => Promise<void>
+  exportCurrentPageMarkdown?: () => Promise<void>
+  exportCurrentNotebookMarkdown?: () => Promise<void>
+  exportAllMarkdown?: () => Promise<void>
   /** Moves a page to the Trash; asks first only when other pages depend on it, and offers undo. */
   trashPage: (pageId: string) => void
   restorePage: (pageId: string) => Promise<unknown>
@@ -43,6 +47,7 @@ export interface CommandPaletteOptions {
   deleteNotebook: (notebookId: string) => Promise<unknown>
   searchWorkspace: (query: string, limit?: number, includeLocked?: boolean, signal?: AbortSignal) => Promise<Array<{ id: string }>>
   setCreateRequest: Dispatch<SetStateAction<'notebook' | 'rootPage' | undefined>>
+  createPendingNote: () => Promise<void>
   setReferenceHelpOpen: Dispatch<SetStateAction<boolean>>
   setVimEnabled: Dispatch<SetStateAction<boolean>>
   setAiWorkspaceOpen: Dispatch<SetStateAction<boolean>>
@@ -59,7 +64,7 @@ export interface CommandPaletteOptions {
  * behavior can change without touching the tree or editor code.
  */
 export function useCommandPaletteItems(options: CommandPaletteOptions) {
-  const { accessiblePages, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, recentPageIds, notebooks } = options
+  const { open = true, accessiblePages, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, recentPageIds, notebooks } = options
 
   // `options` is a fresh object on every App render; depending on it would
   // restart the palette's full-text search whenever anything else re-rendered.
@@ -68,7 +73,12 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
     await searchWorkspace(searchTerm, 50, privacyUnlocked, signal)
   ).map((page) => page.id), [privacyUnlocked, searchWorkspace])
 
-  const paletteItems: PaletteItem[] = (() => {
+  const paletteItems: PaletteItem[] = useMemo(() => {
+    if (!open) return []
+    const sectionNames = new Map<string, string>()
+    for (const notebook of notebooks) {
+      for (const section of notebook.sections) sectionNames.set(section.id, section.name)
+    }
     const commands: Array<PaletteItem | false | undefined> = [
       currentSection && activeArea === 'notes' && { id: 'command:new-page', group: 'command', title: '新建页面', subtitle: currentSection.name, keywords: '笔记 新建 markdown', run: () => { void options.createPage(currentSection.id).then((id) => options.openPage(id, { sectionId: currentSection.id, kind: 'document', trash: false, focus: true })) } },
       currentSection && activeArea === 'notes' && { id: 'command:daily-note', group: 'command', title: '打开今天的日记', subtitle: '同一天只创建一篇', keywords: '每日笔记 日记 journal daily', run: () => { void options.openDailyNote() } },
@@ -103,6 +113,7 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
 `) } },
       currentSection && activeArea === 'notes' && { id: 'command:web-clip', group: 'command', title: '从剪贴板剪藏网页', subtitle: '保留正文结构，移除网页字体、颜色和布局', keywords: '网页剪藏 clipboard html markdown', run: () => { void options.clipFromClipboard() } },
       currentSection && { id: 'command:new-task', group: 'command', title: '新建任务', subtitle: currentSection.name, keywords: '待办 todo', run: () => { void options.createPage(currentSection.id, 'task').then((id) => options.openPage(id, { sectionId: currentSection.id, kind: 'task', trash: false })) } },
+      { id: 'command:new-pending-note', group: 'command', title: '新建笔记（待处理）', subtitle: `不用选位置，AI 自动归类（${keyHint('newPendingNote')}）`, keywords: '收件箱 inbox 快速记录 随手记 归类', run: () => { void options.createPendingNote() } },
       { id: 'command:new-notebook', group: 'command', title: '新建笔记本', keywords: '工作区', run: () => options.setCreateRequest('notebook') },
       currentNotebook && (!currentNotebook.locked || options.privacyUnlocked) && { id: 'command:new-section', group: 'command', title: '新建顶层页面', subtitle: currentNotebook.name, keywords: '根页面 文件夹 分类', run: () => options.setCreateRequest('rootPage') },
       { id: 'command:sync', group: 'command', title: options.syncState === 'syncing' ? '正在同步' : '立即同步', subtitle: syncLabels[options.syncState], keywords: '坚果云 webdav 推送 拉取 上传 下载', run: () => { if (options.syncState !== 'syncing') void options.syncNow({ force: true }) } },
@@ -118,6 +129,9 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
       hasActivePage && activeArea === 'notes' && { id: 'command:focus', group: 'command', title: options.focusMode ? '退出聚焦模式' : '进入聚焦模式', keywords: '全屏 最大化', run: () => options.setFocusMode((value) => !value) },
       { id: 'command:settings', group: 'command', title: '打开设置', keywords: '偏好 配置', run: () => { options.setSettingsPage('general'); options.setSettingsOpen(true) } },
       { id: 'command:import', group: 'command', title: '导入文件或备份', keywords: '迁移 markdown zip nbx', run: options.chooseImport },
+      hasActivePage && activeArea === 'notes' && options.exportCurrentPageMarkdown && { id: 'command:export-page-md', group: 'command', title: '导出当前笔记为 Markdown', subtitle: `${currentPage.title || '无标题页面'}.md`, keywords: 'export md markdown 导出 当前页面 笔记', run: () => { void options.exportCurrentPageMarkdown?.() } },
+      currentNotebook && (!currentNotebook.locked || options.privacyUnlocked) && options.exportCurrentNotebookMarkdown && { id: 'command:export-notebook-md', group: 'command', title: '导出当前笔记本为 Markdown', subtitle: `${currentNotebook.name}（保留目录层级与附件 .zip）`, keywords: 'export md markdown zip 导出 笔记本 目录', run: () => { void options.exportCurrentNotebookMarkdown?.() } },
+      options.exportAllMarkdown && { id: 'command:export-all-md', group: 'command', title: '导出全部笔记为 Markdown', subtitle: '按笔记本与目录层级导出标准 .md 文件与附件 (.zip)', keywords: 'export md markdown zip obsidian 导出 全部 知识库', run: () => { void options.exportAllMarkdown?.() } },
       { id: 'command:export', group: 'command', title: '导出完整备份', keywords: '备份 zip', run: () => { void options.runExport() } },
       // Not marked dangerous: the move can be undone from the toast, and trashPage asks itself when links or sub-pages are affected.
       hasActivePage && activeArea !== 'trash' && { id: 'command:delete-page', group: 'command', title: '将当前页面移到回收站', subtitle: currentPage.title, keywords: '删除 笔记 任务', run: () => options.trashPage(currentPage.id) },
@@ -130,7 +144,7 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
       id: `page:${page.id}`,
       group: 'page',
       title: page.title,
-      subtitle: `${page.kind === 'task' ? '任务' : '页面'} · ${notebooks.flatMap((notebook) => notebook.sections).find((section) => section.id === page.sectionId)?.name ?? '未分类'}`,
+      subtitle: `${page.kind === 'task' ? '任务' : '页面'} · ${sectionNames.get(page.sectionId) ?? '未分类'}`,
       keywords: `${page.preview} ${page.tags.join(' ')}`,
       recent: recentOrder.has(page.id),
       run: () => {
@@ -142,12 +156,12 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
       { id: 'setting:general', group: 'setting', title: '常规设置', subtitle: '外观、主题和工作状态', keywords: '颜色 深色 浅色 快速记录', run: () => openSettings('general') },
       { id: 'setting:updates', group: 'setting', title: '检查应用更新', subtitle: '从 GitHub Release 检查 macOS、Windows 或 Linux 新版本', keywords: '升级 版本 release github update', run: () => { openSettings('general'); window.setTimeout(() => { void window.notebookDesktop?.updates.check() }, 0) } },
       { id: 'setting:data', group: 'setting', title: '数据与备份', subtitle: '导入、导出和数据目录', keywords: '迁移 markdown html pdf nbx zip', run: () => openSettings('data') },
-      { id: 'setting:sync', group: 'setting', title: '同步与连接', subtitle: '坚果云 WebDAV、同步状态与修复', keywords: '坚果云 webdav 远端 地址 密码 冲突 修复 android ssh', run: () => openSettings('services') },
+      { id: 'setting:sync', group: 'setting', title: '同步与连接', subtitle: '坚果云 WebDAV、配置二维码、同步状态与修复', keywords: '坚果云 webdav 二维码 qr 扫码 手机 移动端 远端 地址 密码 冲突 修复 android ssh', run: () => openSettings('services') },
       { id: 'setting:privacy', group: 'setting', title: '隐私笔记本', subtitle: '解锁、密码与加密说明', keywords: '安全 锁定 AES', run: () => openSettings('services') },
       { id: 'setting:ai', group: 'setting', title: 'AI 与自动化', subtitle: 'AI 模型、本地自动化接口与待审阅修改', keywords: '智能 模型 api key 接口 提案', run: () => openSettings('automation') },
     ]
     return [...commands.filter((item): item is PaletteItem => Boolean(item)), ...pageItems, ...settings]
-  })()
+  }, [open, accessiblePages, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, recentPageIds, notebooks, options])
 
   return { paletteItems, searchPalettePageIds }
 }

@@ -3,6 +3,7 @@ import { shellShortcutAction } from '../shell/keys'
 
 export interface ShellShortcutHandlers {
   create: () => void
+  createPending: () => void
   toggleSidebar: () => void
   toggleList: () => void
   search: () => void

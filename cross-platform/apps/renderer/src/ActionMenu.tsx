@@ -32,24 +32,52 @@ export function ActionMenu({ label, trigger, openOnContext = false, children }: 
 
   useEffect(() => {
     if (!open) return
-    const close = () => setPosition(undefined)
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const close = (restoreFocus = false) => {
+      setPosition(undefined)
+      if (restoreFocus && previousFocus && previousFocus.isConnected) {
+        requestAnimationFrame(() => previousFocus.focus())
+      }
+    }
     const handlePointer = (event: PointerEvent) => {
       const target = event.target as Node
       if (!root.current?.contains(target) && !popover.current?.contains(target)) close()
     }
-    const handleKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close() } }
+    const handleScroll = (event: Event) => {
+      if (popover.current?.contains(event.target as Node)) return
+      close()
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close(true)
+        return
+      }
+      if (!popover.current) return
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
+      const items = [...popover.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+      if (!items.length) return
+      event.preventDefault()
+      const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (event.key === 'Home') items[0]!.focus()
+      else if (event.key === 'End') items[items.length - 1]!.focus()
+      else if (event.key === 'ArrowDown') items[(currentIndex + 1 + items.length) % items.length]!.focus()
+      else if (event.key === 'ArrowUp') items[(currentIndex - 1 + items.length) % items.length]!.focus()
+    }
+    const handleWindowDismiss = () => close()
     window.addEventListener('pointerdown', handlePointer, true)
     window.addEventListener('keydown', handleKey, true)
-    window.addEventListener('resize', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('scroll', close, true)
-    requestAnimationFrame(() => popover.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus())
+    window.addEventListener('resize', handleWindowDismiss)
+    window.addEventListener('blur', handleWindowDismiss)
+    window.addEventListener('scroll', handleScroll, true)
+    const frame = requestAnimationFrame(() => popover.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus())
     return () => {
+      cancelAnimationFrame(frame)
       window.removeEventListener('pointerdown', handlePointer, true)
       window.removeEventListener('keydown', handleKey, true)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', handleWindowDismiss)
+      window.removeEventListener('blur', handleWindowDismiss)
+      window.removeEventListener('scroll', handleScroll, true)
     }
   }, [open])
 

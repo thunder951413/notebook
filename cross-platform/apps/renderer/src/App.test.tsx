@@ -241,10 +241,10 @@ test('three panes: sidebar collections, note list and editor', async () => {
   expect(within(accentOptions).getByRole('radio', { name: '蓝色' })).toBeInTheDocument()
   fireEvent.click(within(settings).getByRole('tab', { name: '数据与备份' }))
   expect(within(settings).getByRole('button', { name: '选择文件并导入' })).toBeInTheDocument()
-  expect(within(settings).getByRole('button', { name: '导出完整备份' })).toBeInTheDocument()
-  expect(within(settings).getByRole('button', { name: '导出加密备份' })).toBeInTheDocument()
+  expect(within(settings).getByRole('button', { name: '导出完整备份 (.zip)' })).toBeInTheDocument()
+  expect(within(settings).getByRole('button', { name: '导出加密备份 (.nbx)' })).toBeInTheDocument()
   expect(within(settings).getByRole('button', { name: '删除旧历史并重建基线' })).toBeInTheDocument()
-  expect(within(settings).getByRole('button', { name: '导出 Markdown' })).toBeInTheDocument()
+  expect(within(settings).getByRole('button', { name: '导出 Markdown (.md)' })).toBeInTheDocument()
   fireEvent.click(within(settings).getByRole('tab', { name: '同步与连接' }))
   expect(within(settings).getByText('WebDAV 同步')).toBeInTheDocument()
   expect(within(settings).getByLabelText('WebDAV 服务器地址')).toBeInTheDocument()
@@ -394,6 +394,31 @@ test('a new notebook opens empty and its first page lands in it', async () => {
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('无标题页面'), { timeout: 5000 })
   expect(container.querySelector('.breadcrumb')).toHaveTextContent('读书笔记')
 })
+
+test('新建笔记 beside 新建笔记本 writes into 待处理 without asking where', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: (query: string) => ({ matches: query.includes('1301px'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) })
+  render(<FluentProvider theme={webLightTheme}><App /></FluentProvider>)
+  await screen.findByLabelText('页面正文')
+  const navigation = screen.getByRole('navigation', { name: '导航' })
+  fireEvent.click(within(navigation).getByRole('button', { name: '新建笔记' }))
+
+  // The note opens for writing at once. 待处理 is a collection with a count;
+  // the notebook tree does not list it as a notebook.
+  await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('无标题页面'), { timeout: 5000 })
+  const pending = within(navigation).getByRole('button', { name: /待处理/ })
+  await waitFor(() => expect(pending).toHaveTextContent('1'), { timeout: 5000 })
+  expect(screen.queryByRole('tree', { name: '笔记本' }) && within(screen.getByRole('tree', { name: '笔记本' })).queryByRole('button', { name: '待处理' })).toBeFalsy()
+  fireEvent.click(pending)
+  const noteList = screen.getByRole('region', { name: '笔记列表' })
+  expect(within(noteList).getByRole('heading', { name: '待处理' })).toBeInTheDocument()
+  expect(within(noteList).getAllByText('无标题页面').length).toBeGreaterThanOrEqual(1)
+  expect(within(noteList).getByRole('button', { name: '配置 AI' })).toBeInTheDocument()
+  // Without AI the note still explains what happens and can be filed by hand.
+  const card = await screen.findByRole('region', { name: '待处理：归类建议' })
+  expect(within(card).getByRole('button', { name: '配置 AI' })).toBeInTheDocument()
+  expect(within(card).getByRole('combobox', { name: '放到…' })).toBeInTheDocument()
+}, 30_000)
 
 test('focus accordion, directory micro-tools and editorial font toggle keep navigation calm', async () => {
   window.localStorage.clear()

@@ -29,7 +29,8 @@ import {
   TextBulletListSquare20Regular,
 } from '@fluentui/react-icons'
 import type { PageSummary } from './model'
-import { AIWorkspace, AttachmentPanel, BacklinksSidebar, CommandPalette, OutlineSidebar, ReferenceHelpDialog, ReferencePicker, SettingsCenter, TaskDetail, VersionHistory } from './app/lazyPanels'
+import { AIWorkspace, AttachmentPanel, BacklinksSidebar, OutlineSidebar, TaskDetail, VersionHistory } from './app/lazyPanels'
+import { AppDialogs } from './app/AppDialogs'
 import { EDITOR_FONT_KEY, layoutForWidth, readPreference, writePreference, type EditorFont, type ShellLayout } from './shell/preferences'
 import { useSyncCompletedFlash } from './hooks/useSyncCompletedFlash'
 import { useReadingPositions } from './hooks/useReadingPositions'
@@ -37,7 +38,7 @@ import { useShellShortcuts } from './hooks/useShellShortcuts'
 import { useNoteListBrowse } from './hooks/useNoteListBrowse'
 import { useLifecycleSync } from './hooks/useLifecycleSync'
 import { useDesktopMigrationAndUpdates } from './hooks/useDesktopMigrationAndUpdates'
-import { FullTextSearch, OPEN_FULL_TEXT_SEARCH_EVENT, findInDocument, openFullTextSearch } from './search/FullTextSearch'
+import { OPEN_FULL_TEXT_SEARCH_EVENT, openFullTextSearch } from './search/FullTextSearch'
 import { useWorkspaceData, WORKSPACE_ID, automationRepository, STARTUP_NOTEBOOK_ID, STARTUP_PAGE_ID } from './data/useWorkspaceData'
 import type { ImportFile } from './data/transfer'
 import { useReminders } from './tasks/useReminders'
@@ -62,25 +63,23 @@ import { isDocumentEmpty } from './editor/documentEmpty'
 import { syncAbcInputSourceForVimNormal } from './editor/vimInputSource'
 import { referenceTargetElement } from './editor/referenceContent'
 import type { NotebookReferenceTarget } from '@notebook/sync-contract'
-import { findQuickCaptureTarget } from './workspaceNavigation'
+import { findQuickCaptureTarget, isPendingNotebook } from './workspaceNavigation'
+import { usePendingFiling } from './ai-assistant/usePendingFiling'
+import { PendingSuggestionCard, PendingToolbar } from './ai-assistant/PendingFiling'
 import { emptyPageVisitHistory, pageVisitTarget, recordPageVisit } from './pageVisitHistory'
 import { installRendererDiagnostics } from './diagnostics/diagnostics'
 import { useAutomationBridge } from './automation/automationBridge'
-import { BackupPasswordDialog } from './components/BackupPasswordDialog'
-import { ConfirmDialogHost, requestConfirm } from './components/confirmDialog'
-import { ToastHost, showToast } from './components/toast'
-import { CreateItemDialog } from './components/CreateItemDialog'
+import { requestConfirm } from './components/confirmDialog'
+import { showToast } from './components/toast'
 import { EmptyParentPage } from './components/EmptyParentPageHint'
 import { ModePlaceholder } from './components/ModePlaceholder'
-import { ImportDialog, type ImportTarget } from './components/ImportDialog'
+import type { ImportTarget } from './components/ImportDialog'
 import { AssistantView } from './ai-assistant/AssistantView'
 import { applyPlan, type PlanApi } from './ai/organizeApply'
-import { InboxDialog, type InboxFiling } from './ai-assistant/InboxDialog'
+import type { InboxFiling } from './ai-assistant/InboxDialog'
 import { fileInbox } from './ai-assistant/fileInbox'
 import { useInbox } from './ai-assistant/useInbox'
 import { emptyScope, type AssistantScope } from './ai/assistant'
-import { MovePageDialog } from './components/MovePageDialog'
-import { PageIconPicker } from './components/PageIconPicker'
 import { PageTreeRow, type PageTreeDropTarget, type PageTreeRowActions } from './components/PageTreeRow'
 import { PanelResizer } from './components/PanelResizer'
 import { Sidebar, readScope, writeScope, type ListScope } from './shell/Sidebar'
@@ -88,12 +87,10 @@ import { VirtualNoteList, type ListDensity, type NoteMenuItem } from './shell/No
 import { DueBanner } from './shell/DueBanner'
 import { listOrderLabels, loadPinyin, pinyinReady, type ListOrder } from './shell/browse'
 import './shell/shell.css'
-import { PrivacyPasswordDialog } from './components/PrivacyPasswordDialog'
-import { RenameItemDialog } from './components/RenameItemDialog'
 import { syncLabels, useCommandPaletteItems } from './hooks/useCommandPaletteItems'
 import { usePageNavigation, type OpenPageOptions } from './hooks/usePageNavigation'
 import { usePageTreeActions } from './hooks/usePageTreeActions'
-import { chooseImport, runEncryptedExport, runExport, runImport, saveCurrentDocument, type FileTransferContext } from './data/fileTransfer'
+import { chooseImport, exportMarkdownArchive, exportPageAsMarkdown, runEncryptedExport, runExport, runImport, saveCurrentDocument, type FileTransferContext } from './data/fileTransfer'
 import {
   LAYOUT_KEY,
   RECENT_PAGES_KEY,
@@ -120,7 +117,7 @@ export interface AppProps {
 }
 
 export function App({ theme = 'light', themePreference = 'system', accentColor = 'purple', onAccentColorChange, onThemePreferenceChange }: AppProps) {
-  const { emptyTrash, notebooks, pages, trashPages, documents, setActiveDocument, referenceIndexRevision, syncState, syncError, syncProgress, syncIssues, syncNow, requestBoundarySync, reloadWorkspace, loadDocument, saveDocument, saveDocumentSection, stageDocument, loadBacklinks, loadUnlinkedMentions, createPage, createNotebook, createSection, renameNotebook, deleteNotebook, duplicatePage, updatePage, movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot, loadTaskSteps, saveTaskSteps, importFiles, importTextFiles, exportWorkspace, loadAssets, saveAsset, openAsset, getAssetContent, searchWorkspace, searchWorkspaceHits, searchWorkspaceCandidates, moveToTrash, restorePage, purgePage, loadRevisions, createManualRevision, resetRevisionHistory, restoreRevision, loadReadingPosition, saveReadingPosition, getPageUpdatedAt, setPageTagNames } = useWorkspaceData()
+  const { emptyTrash, notebooks, pages, trashPages, documents, setActiveDocument, referenceIndexRevision, syncState, syncError, syncProgress, syncIssues, syncNow, requestBoundarySync, reloadWorkspace, loadDocument, saveDocument, saveDocumentSection, stageDocument, loadBacklinks, loadUnlinkedMentions, createPage, createNotebook, ensurePendingNotebook, createSection, renameNotebook, deleteNotebook, duplicatePage, updatePage, movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot, movePageToNotebookTop, loadTaskSteps, saveTaskSteps, importFiles, importTextFiles, exportWorkspace, loadAssets, saveAsset, openAsset, getAssetContent, searchWorkspace, searchWorkspaceHits, searchWorkspaceCandidates, moveToTrash, restorePage, purgePage, loadRevisions, createManualRevision, resetRevisionHistory, restoreRevision, loadReadingPosition, saveReadingPosition, getPageUpdatedAt, setPageTagNames } = useWorkspaceData()
   const {
     proposals: automationProposals,
     createAutomationAgentProposal,
@@ -129,10 +126,12 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     rejectAutomationProposal,
   } = useAutomationBridge(reloadWorkspace)
   const importInput = useRef<HTMLInputElement>(null)
+  const pagesRef = useRef(pages)
+  pagesRef.current = pages
   const syncRepair = useMemo(() => ({
     status: async () => ({
       pending: await automationRepository.db.syncOutbox.where('workspaceId').equals(WORKSPACE_ID).count(),
-      conflictCopies: pages.filter((page) => page.title.includes('（冲突副本')).length,
+      conflictCopies: pagesRef.current.filter((page) => page.title.includes('（冲突副本')).length,
     }),
     resetReadPositions: () => resetWebdavReadPositions(automationRepository),
     republishAll: () => queueFullWebdavRepublish(automationRepository, WORKSPACE_ID),
@@ -140,7 +139,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     rebuildOwnJournal: () => rebuildWebdavOwnJournal(automationRepository, WORKSPACE_ID),
     retryIssues: async () => (await retryWebdavQuarantine(automationRepository, WORKSPACE_ID)).remaining,
     dismissIssues: (ids: string[]) => automationRepository.dismissQuarantine(ids),
-  }), [pages])
+  }), [])
   const documentPrefetchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [activeArea, setActiveArea] = useState('notes')
   // The notebook shown as the sidebar's drive; it follows the open note. The
@@ -238,14 +237,44 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   const accessiblePages = useMemo(() => privacyUnlocked ? pages : pages.filter((page) => !page.locked), [pages, privacyUnlocked])
   const accessibleTrashPages = useMemo(() => privacyUnlocked ? trashPages : trashPages.filter((page) => !page.locked), [privacyUnlocked, trashPages])
   const publicAutomationProposals = useMemo(() => {
+    const publicNotebookIds = new Set(notebooks.filter((notebook) => !notebook.locked).map((notebook) => notebook.id))
     const publicSectionIds = new Set(notebooks.filter((notebook) => !notebook.locked).flatMap((notebook) => notebook.sections.map((section) => section.id)))
-    const publicPageIds = new Set(pages.filter((page) => !page.locked && publicSectionIds.has(page.sectionId)).map((page) => page.id))
-    return automationProposals.filter((proposal) => proposal.changes.every((change) => (
+    const publicPageIds = new Set([
+      ...pages.filter((page) => !page.locked && publicSectionIds.has(page.sectionId)).map((page) => page.id),
+      ...trashPages.filter((page) => !page.locked && publicSectionIds.has(page.sectionId)).map((page) => page.id),
+    ])
+    return automationProposals.filter((proposal) => {
+      const createdNotebookIds = new Set<string>()
+      const createdSectionIds = new Set<string>()
+      for (const item of proposal.containerChanges ?? []) {
+        if (item.type === 'create-notebook') createdNotebookIds.add(item.after.notebookId)
+      }
+      for (const item of proposal.containerChanges ?? []) {
+        if (item.type === 'create-section' && (publicNotebookIds.has(item.after.notebookId) || createdNotebookIds.has(item.after.notebookId))) {
+          createdSectionIds.add(item.after.sectionId)
+        }
+      }
+      const containersAllowed = (proposal.containerChanges ?? []).every((item) => {
+        if (item.type === 'create-notebook') return true
+        if (item.type === 'update-notebook' || item.type === 'delete-notebook') {
+          return publicNotebookIds.has(item.after.notebookId) || proposal.status === 'applied'
+        }
+        if (item.type === 'create-section') {
+          return publicNotebookIds.has(item.after.notebookId) || createdNotebookIds.has(item.after.notebookId)
+        }
+        if (item.type === 'update-section' || item.type === 'delete-section') {
+          return publicSectionIds.has(item.after.sectionId) || proposal.status === 'applied'
+        }
+        return false
+      })
+      if (!containersAllowed) return false
+      return proposal.changes.every((change) => (
         change.type === 'create-page'
-          ? Boolean(change.after.sectionId && publicSectionIds.has(change.after.sectionId))
+          ? Boolean(change.after.sectionId && (publicSectionIds.has(change.after.sectionId) || createdSectionIds.has(change.after.sectionId)))
           : publicPageIds.has(change.after.pageId)
-      )))
-  }, [automationProposals, notebooks, pages])
+      ))
+    })
+  }, [automationProposals, notebooks, pages, trashPages])
   const handleReminderUpdate = useCallback((pageId: string, patch: { reminderAt?: string }) => updatePage(pageId, patch), [updatePage])
   useReminders(accessiblePages, handleReminderUpdate)
   const { notebookBySection, notebookName, documentPages, taskPages, scopeNotebook, listScope, searching, listOrder, listSections, listPages, listTerms, listTimeOf, tags, digest, banner, bannerItems, scopeTitle, openTodoCount, recentCount, favoriteCount, notebookCounts, scopeSubtitle } = useNoteListBrowse({ notebooks, accessiblePages, accessibleTrashPages, scope, privacyUnlocked, query, searchAll, notesOrder, tasksOrder, grouped, nowMs, pinyinVersion })
@@ -254,10 +283,11 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     syncAbcInputSourceForVimNormal(vimEnabled, vimCommandMode)
   }, [vimCommandMode, vimEnabled])
   // Operation feedback used to be visible only inside the settings dialog;
-  // surface it as a toast wherever it was produced.
-  useEffect(() => {
-    if (transferMessage) showToast(transferMessage)
-  }, [transferMessage])
+  // surface it as a toast wherever it was produced (including consecutive repeats).
+  const notifyTransfer = useCallback((message: string | undefined) => {
+    setTransferMessage(message)
+    if (message) showToast(message)
+  }, [])
   // Safety net: async operations without an explicit catch still reach the user.
   useEffect(() => {
     const onRejection = (event: PromiseRejectionEvent) => {
@@ -310,6 +340,26 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     : activeArea === 'tasks'
       ? accessiblePages.some((page) => page.id === currentPage.id && page.kind === 'task')
       : accessibleTrashPages.some((page) => page.id === currentPage.id))
+  const openAISettings = () => { setSettingsPage('automation'); setSettingsOpen(true) }
+  const libraryTagNames = useMemo(() => tags.map((tag) => tag.name), [tags])
+  const pendingFiling = usePendingFiling({
+    pages: accessiblePages,
+    notebooks,
+    tags: libraryTagNames,
+    activePageId: activeArea === 'notes' && hasActivePage ? currentPage.id : undefined,
+    ops: {
+      loadMarkdown: async (pageId) => (await automationRepository.getPageDocument(pageId))?.markdown,
+      createNotebook,
+      createSection,
+      createPage: (sectionId, kind, parentPageId, title) => createPage(sectionId, kind, parentPageId, title),
+      updatePage: (pageId, patch) => updatePage(pageId, patch),
+      setPageTagNames,
+      movePageInTree,
+      movePageToNotebookTop,
+      openPage: (pageId) => openPage(pageId),
+    },
+  })
+  const currentPageIsPending = hasActivePage && activeArea === 'notes' && isPendingNotebook(pageNotebook?.id)
   const navigationOpen = navOpen || pagesOpen
   const currentPageAncestors = useMemo(() => ancestorsOf(sectionPages, currentPage.id).flatMap((id) => sectionPages.find((page) => page.id === id) ?? []), [currentPage.id, sectionPages])
   const currentPageChildren = useMemo(() => accessiblePages
@@ -401,7 +451,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
         return
       }
       if (!element) {
-        setTransferMessage('引用的段落或连续内容已经不存在')
+        notifyTransfer('引用的段落或连续内容已经不存在')
         setReferenceNavigationTarget(undefined)
         return
       }
@@ -412,7 +462,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     }
     frame = requestAnimationFrame(locate)
     return () => cancelAnimationFrame(frame)
-  }, [currentPage.id, documents, referenceNavigationTarget])
+  }, [currentPage.id, documents, notifyTransfer, referenceNavigationTarget])
   useEffect(() => {
     if (settingsOpen && window.notebookDesktop) void window.notebookDesktop.storage.getInfo().then(setDataRoot)
   }, [settingsOpen])
@@ -486,7 +536,8 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     setActiveArea(area)
     setActivePage(pageId)
     setAssistant(undefined)
-    if (area === 'notes' && owner) {
+    const pendingOwner = isPendingNotebook(owner?.id)
+    if (area === 'notes' && owner && !pendingOwner) {
       setActiveNotebook(owner.id)
       if (!options.keepSidebarCollapsed) setExpandedNotebookId(owner.id)
       else setExpandedNotebookId((current) => current ? owner.id : undefined)
@@ -499,8 +550,10 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     setScope((current) => {
       if (area === 'notes') {
         if (current.kind === 'tasks' || current.kind === 'trash') return { kind: 'all' }
+        if (pendingOwner) return current.kind === 'notebook' ? { kind: 'pending' } : current
+        if (current.kind === 'pending' && owner) return { kind: 'notebook', id: owner.id }
         if (current.kind === 'notebook' && owner && current.id !== owner.id) return { kind: 'notebook', id: owner.id }
-      } else if (area === 'tasks' && (current.kind === 'trash' || current.kind === 'notebook')) return { kind: 'tasks' }
+      } else if (area === 'tasks' && (current.kind === 'trash' || current.kind === 'notebook' || current.kind === 'pending')) return { kind: 'tasks' }
       return current
     })
     if (options.reveal !== false) revealEditor()
@@ -510,14 +563,30 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   openPageRef.current = openPageNow
   const openPage = useCallback((pageId: string, options?: OpenPageOptions) => openPageRef.current(pageId, options), [])
 
-  useEffect(() => window.notebookDesktop?.events.onQuickCapture(() => {
-    const target = findQuickCaptureTarget(notebooks)
-    if (!target) {
-      setTransferMessage('请先创建一个可用的笔记本和分区')
-      return
+  /**
+   * 新建笔记 without choosing a place: a top-level note in 待处理, opened
+   * for writing. The filer moves it into the library later.
+   */
+  const lastPendingCreate = useRef(0)
+  const createPendingNote = async () => {
+    // The global quick-capture shortcut and the in-window one can both fire.
+    if (Date.now() - lastPendingCreate.current < 800) return
+    lastPendingCreate.current = Date.now()
+    setQuery('')
+    try {
+      const notebookId = await ensurePendingNotebook()
+      const created = await createSection(notebookId, '无标题页面')
+      pendingFiling.rememberCreated(created.pageId)
+      openPage(created.pageId, { sectionId: created.sectionId, kind: 'document', trash: false, focus: true })
+      // Leave a list that cannot show the new note (全部笔记 and 待处理 can).
+      setScope((current) => current.kind === 'all' || current.kind === 'pending' ? current : { kind: 'pending' })
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '无法新建笔记', { kind: 'error' })
     }
-    void createPage(target.sectionId).then((pageId) => openPage(pageId, { sectionId: target.sectionId, kind: 'document', trash: false, focus: true }))
-  }), [createPage, notebooks, openPage])
+  }
+  const createPendingNoteRef = useRef(createPendingNote)
+  createPendingNoteRef.current = createPendingNote
+  useEffect(() => window.notebookDesktop?.events.onQuickCapture(() => { void createPendingNoteRef.current() }), [])
   useEffect(() => window.notebookDesktop?.events.onCommandPalette(() => setCommandPaletteOpen(true)), [])
   useDesktopMigrationAndUpdates(syncNow, () => { setSettingsPage('general'); setSettingsOpen(true) })
 
@@ -619,6 +688,10 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     requestMove: (page) => setMovePageRequest(page),
     trashPage: (page) => { void trashPage(page.id, true) },
     importInto: (page) => { pendingImportTarget.current = { sectionId: page.sectionId, parentPageId: page.id }; chooseImport(transferContextRef.current!) },
+    exportMarkdown: (page, includeChildren) => {
+      if (includeChildren) void exportMarkdownArchive(transferContextRef.current!, { kind: 'page-tree', pageId: page.id })
+      else void exportPageAsMarkdown(transferContextRef.current!, page)
+    },
   }
   const pendingImportTarget = useRef<ImportTarget | undefined>(undefined)
   const [textImport, setTextImport] = useState<{ files: ImportFile[]; target?: ImportTarget }>()
@@ -634,14 +707,17 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
       requestMove: (page) => latestRowHandlersRef.current?.requestMove(page),
       trashPage: (page) => latestRowHandlersRef.current?.trashPage(page),
       importInto: (page) => latestRowHandlersRef.current?.importInto?.(page),
+      exportMarkdown: (page, includeChildren) => latestRowHandlersRef.current?.exportMarkdown?.(page, includeChildren),
     }
   }
   const rowActions = rowActionsRef.current
 
+  const markdownPreview = (markdown: string) => markdown.replace(/[#>*_`\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180)
+
   const createPageFromMarkdown = async (title: string, markdown: string) => {
     if (!currentSection) return
     const pageId = await createPage(currentSection.id)
-    await updatePage(pageId, { title, preview: markdown.replace(/[#>*_`\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180) })
+    await updatePage(pageId, { title, preview: markdownPreview(markdown) })
     await saveDocument(pageId, documentFromMarkdown(markdown))
     openPage(pageId, { sectionId: currentSection.id, kind: 'document', trash: false })
   }
@@ -651,7 +727,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     if (!sectionId) throw new Error('还没有笔记本')
     const pageId = await createPage(sectionId, 'document', target?.parentPageId)
     if (target?.parentPageId) setExpandedPageIds((current) => current.has(target.parentPageId!) ? current : new Set([...current, target.parentPageId!]))
-    await updatePage(pageId, { title, preview: markdown.replace(/[#>*_`\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180) })
+    await updatePage(pageId, { title, preview: markdownPreview(markdown) })
     await saveDocument(pageId, documentFromMarkdown(markdown))
     return pageId
   }
@@ -660,26 +736,23 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   // workspace functions (each step reloads the records the next one reads).
   const planOps = useRef({ createPage, createSection, updatePage, saveDocument, saveAsset, movePageInTree, moveToTrash, createManualRevision, getPageUpdatedAt, setPageTagNames })
   planOps.current = { createPage, createSection, updatePage, saveDocument, saveAsset, movePageInTree, moveToTrash, createManualRevision, getPageUpdatedAt, setPageTagNames }
-  const planApi = useMemo<PlanApi>(() => {
-    const preview = (markdown: string) => markdown.replace(/[#>*_`\-[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180)
-    return {
-      pageUpdatedAt: (pageId) => planOps.current.getPageUpdatedAt(pageId),
-      async createPage(title, markdown, sectionId, parentPageId) {
-        const pageId = await planOps.current.createPage(sectionId, 'document', parentPageId)
-        await planOps.current.updatePage(pageId, { title, preview: preview(markdown) })
-        await planOps.current.saveDocument(pageId, documentFromMarkdown(markdown))
-        return pageId
-      },
-      async updatePage(pageId, change) {
-        await planOps.current.updatePage(pageId, { ...(change.title !== undefined ? { title: change.title } : {}), ...(change.markdown !== undefined ? { preview: preview(change.markdown) } : {}) })
-        if (change.markdown !== undefined) await planOps.current.saveDocument(pageId, documentFromMarkdown(change.markdown))
-      },
-      movePage: (pageId, sectionId, parentPageId, sortOrder) => planOps.current.movePageInTree(pageId, sectionId, parentPageId, sortOrder),
-      setTags: (pageId, tagNames) => planOps.current.setPageTagNames(pageId, tagNames),
-      trash: (pageId) => planOps.current.moveToTrash(pageId),
-      snapshot: async (pageId) => { await planOps.current.createManualRevision(pageId) },
-    }
-  }, [])
+  const planApi = useMemo<PlanApi>(() => ({
+    pageUpdatedAt: (pageId) => planOps.current.getPageUpdatedAt(pageId),
+    async createPage(title, markdown, sectionId, parentPageId) {
+      const pageId = await planOps.current.createPage(sectionId, 'document', parentPageId)
+      await planOps.current.updatePage(pageId, { title, preview: markdownPreview(markdown) })
+      await planOps.current.saveDocument(pageId, documentFromMarkdown(markdown))
+      return pageId
+    },
+    async updatePage(pageId, change) {
+      await planOps.current.updatePage(pageId, { ...(change.title !== undefined ? { title: change.title } : {}), ...(change.markdown !== undefined ? { preview: markdownPreview(change.markdown) } : {}) })
+      if (change.markdown !== undefined) await planOps.current.saveDocument(pageId, documentFromMarkdown(change.markdown))
+    },
+    movePage: (pageId, sectionId, parentPageId, sortOrder) => planOps.current.movePageInTree(pageId, sectionId, parentPageId, sortOrder),
+    setTags: (pageId, tagNames) => planOps.current.setPageTagNames(pageId, tagNames),
+    trash: (pageId) => planOps.current.moveToTrash(pageId),
+    snapshot: async (pageId) => { await planOps.current.createManualRevision(pageId) },
+  }), [])
 
   // AI 收纳: global shortcut / Dock / dropped files → notes placed by the AI.
   const inbox = useInbox((html) => documentToMarkdown(htmlToDocument(html)))
@@ -718,19 +791,41 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
       await updatePage(pageId, { title, preview: (parsed?.body.textContent ?? text).replace(/\s+/g, ' ').trim().slice(0, 180) })
       await saveDocument(pageId, documentJson)
       openPage(pageId, { sectionId: currentSection.id, kind: 'document', trash: false })
-      setTransferMessage('已从剪贴板剪藏为 Markdown；网页字体、颜色和布局已移除')
+      notifyTransfer('已从剪贴板剪藏为 Markdown；网页字体、颜色和布局已移除')
     } catch (error) {
-      setTransferMessage(error instanceof Error ? error.message : '无法读取剪贴板')
+      notifyTransfer(error instanceof Error ? error.message : '无法读取剪贴板')
     }
   }
 
+  const getPageMarkdownForExport = useCallback(async (pageId: string) => {
+    const inMemory = documentsRef.current[pageId]
+    if (inMemory) return documentToMarkdown(inMemory)
+    const stored = await automationRepository.getPageDocument(pageId)
+    if (!stored) return ''
+    return stored.markdown ?? (stored.tiptapJson ? documentToMarkdown(stored.tiptapJson) : '')
+  }, [])
+
+  const getAssetBytesForExport = useCallback(async (assetId: string) => {
+    const blob = await getAssetContent(assetId)
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
+  }, [getAssetContent])
+
+  const currentPageDocument = documents[currentPage.id]
   const transferContext = useMemo<FileTransferContext>(() => ({
     activeSectionId: activeSection,
+    currentPage,
     currentPageTitle: currentPage.title,
-    currentPageDocument: documents[currentPage.id],
+    currentPageDocument,
+    notebooks,
+    pages: accessiblePages,
+    privacyUnlocked,
+    getPageMarkdown: getPageMarkdownForExport,
+    loadPageDocument: loadDocument,
+    listPageAssets: loadAssets,
+    getAssetBytes: getAssetBytesForExport,
     importFiles,
     exportWorkspace,
-    onMessage: setTransferMessage,
+    onMessage: notifyTransfer,
     onEncryptedImportRequest: setEncryptedImportRequest,
     onTextImportRequest: (files) => {
       const target = pendingImportTarget.current ?? (hasActivePage && activeArea === 'notes' ? { sectionId: currentPage.sectionId, parentPageId: currentPage.parentPageId } : activeSection ? { sectionId: activeSection } : undefined)
@@ -738,11 +833,15 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
       setTextImport({ files, target })
     },
     browserFileInput: importInput,
-  }), [activeArea, activeSection, currentPage.id, currentPage.parentPageId, currentPage.sectionId, currentPage.title, documents, exportWorkspace, hasActivePage, importFiles, importInput])
+  }), [accessiblePages, activeArea, activeSection, currentPage, currentPageDocument, exportWorkspace, getAssetBytesForExport, getPageMarkdownForExport, hasActivePage, importFiles, importInput, loadAssets, loadDocument, notebooks, notifyTransfer, privacyUnlocked])
   const transferContextRef = useRef<FileTransferContext | undefined>(undefined)
   transferContextRef.current = transferContext
 
+  const exportNotebookTarget = hasActivePage && pageNotebook ? pageNotebook : currentNotebook
+
   const palette = useCommandPaletteItems({
+    open: commandPaletteOpen,
+    createPendingNote,
     syncState,
     currentSection,
     activeArea,
@@ -767,6 +866,11 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     syncNow,
     chooseImport: () => chooseImport(transferContext),
     runExport: () => runExport(transferContext),
+    exportCurrentPageMarkdown: () => exportPageAsMarkdown(transferContext, currentPage),
+    exportCurrentNotebookMarkdown: exportNotebookTarget && (!exportNotebookTarget.locked || privacyUnlocked)
+      ? () => exportMarkdownArchive(transferContext, { kind: 'notebook', notebookId: exportNotebookTarget.id })
+      : undefined,
+    exportAllMarkdown: () => exportMarkdownArchive(transferContext, { kind: 'all' }),
     trashPage: (pageId) => {
       const page = accessiblePages.find((candidate) => candidate.id === pageId)
       if (page) listHandlersRef.current.remove(page)
@@ -954,6 +1058,10 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
       { label: page.favorite ? '取消置顶' : '置顶', run: () => { void updatePage(page.id, { favorite: !page.favorite }) } },
       { label: '创建副本', run: () => { void duplicatePage(page.id).then((id) => openPage(id, { sectionId: page.sectionId, kind: 'document', trash: false })) } },
       { label: '移动到…', run: () => setMovePageRequest(page) },
+      { label: '导出为 Markdown (.md)', run: () => { void exportPageAsMarkdown(transferContextRef.current!, page) } },
+      ...((directChildCounts.get(page.id) ?? 0) > 0
+        ? [{ label: '导出含子页面 (.zip)', run: () => { void exportMarkdownArchive(transferContextRef.current!, { kind: 'page-tree', pageId: page.id }) } }]
+        : []),
       'divider',
       { label: '移到回收站', destructive: true, run: () => listHandlersRef.current.remove(page) },
     ],
@@ -970,6 +1078,8 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
         const sectionId = activeSection || findQuickCaptureTarget(notebooks)?.sectionId
         if (!sectionId) { showToast('请先创建一个笔记本', { kind: 'error' }); return }
         openPage(await createPage(sectionId, 'task'), { sectionId, kind: 'task', trash: false })
+      } else if (listScope.kind === 'pending') {
+        await createPendingNote()
       } else if (listScope.kind === 'notebook' && scopeNotebook) {
         await createTopLevelPage()
         focusEditor()
@@ -1024,6 +1134,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   // Shortcuts per platform: shell/keys.ts.
   useShellShortcuts({
     create: () => { void createInScope() },
+    createPending: () => { void createPendingNote() },
     toggleSidebar,
     toggleList: () => { if (layout === 'narrow') setStackView((view) => view === 'list' ? 'editor' : 'list'); else if (listVisible) setPagesOpen(false); else showList() },
     search: () => {
@@ -1123,18 +1234,21 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
           ))}
         </div>
       )}
+      {currentPageIsPending && <PendingSuggestionCard key={currentPage.id} page={currentPage} filing={pendingFiling} openAISettings={openAISettings} />}
     </header>
   ) : undefined
 
+  // 待处理 is listed as a collection above the tree, not as a notebook.
+  const treeNotebooks = notebooks.filter((notebook) => !isPendingNotebook(notebook.id))
   const filteredNotebooks = normalizedTreeFilter
-    ? notebooks.filter((notebook) => {
+    ? treeNotebooks.filter((notebook) => {
         if (notebook.name.toLocaleLowerCase().includes(normalizedTreeFilter)) return true
         if (notebook.locked && !privacyUnlocked) return false
         return notebook.sections.some((section) =>
           (pagesBySection.get(section.id) ?? emptyPageList).some((page) => page.title.toLocaleLowerCase().includes(normalizedTreeFilter)),
         )
       })
-    : notebooks
+    : treeNotebooks
 
   return (
     <div className={`app-shell ${focusMode ? 'focus-mode' : ''}`} data-editor-font={editorFont}>
@@ -1167,12 +1281,13 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
         <Sidebar
           scope={layout !== 'narrow' && !listVisible ? { kind: 'notebook', id: '' } : listScope}
           onScope={chooseScope}
-          counts={{ all: documentPages.length, recent: recentCount, favorites: favoriteCount, tasks: openTodoCount, taskBadge: digest.badge, taskOverdue: digest.overdue.length > 0, trash: accessibleTrashPages.length }}
+          counts={{ all: documentPages.length, recent: recentCount, favorites: favoriteCount, pending: pendingFiling.pendingPages.length, pendingBadge: pendingFiling.attentionCount, tasks: openTodoCount, taskBadge: digest.badge, taskOverdue: digest.overdue.length > 0, trash: accessibleTrashPages.length }}
           tags={tags}
           settingsRef={settingsTriggerRef}
           onSettings={() => { setSettingsPage('general'); setSettingsOpen(true) }}
           onHide={toggleSidebar}
           onNewNotebook={() => setCreateRequest('notebook')}
+          onNewNote={() => { void createPendingNote() }}
           onCollapseAll={collapseAllDirectories}
           canCollapseAll={Boolean(expandedNotebookId) || effectiveExpandedPageIds.size > 0 || Boolean(normalizedTreeFilter)}
           onLocateActive={locateActivePageInTree}
@@ -1204,7 +1319,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
                       {notebook.locked && <span className="notebook-lock-state" title={privacyUnlocked ? '已解锁' : '已锁定'}>{privacyUnlocked ? <LockOpen16Regular /> : <LockClosed16Regular />}</span>}
                       {unlocked && <span className="sidebar-count">{notebookCounts.get(notebook.id) ?? 0}</span>}
                     </button>}>
-                      {notebook.locked && !privacyUnlocked ? <button onClick={() => requestPrivacyAccess(notebook.id)}>解锁笔记本</button> : <><button onClick={() => setRenameRequest({ kind: 'notebook', id: notebook.id, name: notebook.name })}>重命名笔记本</button><button onClick={() => { setActiveNotebook(notebook.id); setExpandedNotebookId(notebook.id); setCreateRequest('rootPage') }}>新建顶层页面</button>{notebook.sections[0] && <button onClick={() => { pendingImportTarget.current = { sectionId: notebook.sections[0]!.id }; chooseImport(transferContext) }}>导入 Markdown / 文本…</button>}<ActionMenuDivider /><button className="destructive-menu-item" onClick={() => { void (async () => {
+                      {notebook.locked && !privacyUnlocked ? <button onClick={() => requestPrivacyAccess(notebook.id)}>解锁笔记本</button> : <><button onClick={() => setRenameRequest({ kind: 'notebook', id: notebook.id, name: notebook.name })}>重命名笔记本</button><button onClick={() => { setActiveNotebook(notebook.id); setExpandedNotebookId(notebook.id); setCreateRequest('rootPage') }}>新建顶层页面</button>{notebook.sections[0] && <button onClick={() => { pendingImportTarget.current = { sectionId: notebook.sections[0]!.id }; chooseImport(transferContext) }}>导入 Markdown / 文本…</button>}<button onClick={() => { void exportMarkdownArchive(transferContext, { kind: 'notebook', notebookId: notebook.id }) }}>导出笔记本为 Markdown (.zip)</button><ActionMenuDivider /><button className="destructive-menu-item" onClick={() => { void (async () => {
                       if (!(await requestConfirm({ title: `删除笔记本“${notebook.name}”？`, description: '将删除其中全部页面、任务、附件和历史版本，此操作无法撤销。', confirmLabel: '删除笔记本', destructive: true }))) return
                       try {
                         await deleteNotebook(notebook.id)
@@ -1322,6 +1437,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
             onDismiss={(page) => banner.dismiss(page)}
             onShowAll={() => { chooseScope({ kind: 'tasks' }); setTasksOrder('due') }}
           />}
+          {listScope.kind === 'pending' && !searching && <PendingToolbar filing={pendingFiling} openAISettings={openAISettings} onOpenPage={(pageId) => openPage(pageId)} />}
           {listScope.kind === 'tasks' && !searching && <form className="todo-quick-add" onSubmit={(event) => {
             event.preventDefault()
             const input = event.currentTarget.elements.namedItem('todo-title') as HTMLInputElement
@@ -1365,6 +1481,10 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
             </> : listScope.kind === 'favorites' ? <>
               <strong>还没有置顶的笔记</strong>
               <span>在笔记上点右键，选择“置顶”。</span>
+            </> : listScope.kind === 'pending' ? <>
+              <strong>待处理是空的</strong>
+              <span>{`点边栏的“新建笔记”或按 ${keyHint('newPendingNote')} 随手记下想法，AI 会帮你放到合适的笔记本。`}</span>
+              <button type="button" onClick={() => { void createPendingNote() }}>新建笔记</button>
             </> : <>
               <strong>这里还没有笔记</strong>
               <span>{documentPages.length ? `按 ${keyHint('newNote')} 新建一篇。` : '已经在坚果云保存过笔记？连接后会自动恢复到这里。'}</span>
@@ -1385,7 +1505,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
           loadDocument={loadDocument}
           openPage={(pageId) => { setAssistant(undefined); setBrowse('tree'); openRecentPage(pageId) }}
           createNote={createNoteFromAssistant}
-          openAISettings={() => { setSettingsPage('automation'); setSettingsOpen(true) }}
+          openAISettings={openAISettings}
           applyPlan={async (groups, onProgress) => {
             try { return await applyPlan(groups, planApi, onProgress) } finally { await reloadWorkspace() }
           }}
@@ -1414,24 +1534,30 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
               {activeArea === 'notes' && hasActivePage && <button type="button" className="toolbar-icon-button" aria-label="AI" title="用 AI 处理这篇笔记（含子笔记）" onClick={() => openAssistant({ ...emptyScope(), pageIds: [currentPage.id] })}><Bot20Regular /></button>}
               <ActionMenu label="更多操作" trigger={<button type="button" className="toolbar-icon-button" aria-label="更多操作" title="更多操作"><MoreHorizontal20Regular /></button>}>
                 {activeArea === 'notes' && hasActivePage && <>
-                  <button onClick={() => void updatePage(currentPage.id, { favorite: !currentPage.favorite })}>{currentPage.favorite ? '取消置顶' : '置顶'}</button>
-                  <button onClick={() => setMovePageRequest(currentPage)}>移动到…</button>
+                  <button type="button" onClick={() => void updatePage(currentPage.id, { favorite: !currentPage.favorite })}>{currentPage.favorite ? '取消置顶' : '置顶'}</button>
+                  <button type="button" onClick={() => setMovePageRequest(currentPage)}>移动到…</button>
+                  <ActionMenuDivider />
+                  <span className="action-menu-heading">导出</span>
+                  <button type="button" onClick={() => { void exportPageAsMarkdown(transferContext, currentPage) }}>导出为 Markdown (.md)</button>
+                  <button type="button" onClick={() => { void exportMarkdownArchive(transferContext, { kind: 'page-tree', pageId: currentPage.id }) }}>{currentPageChildren.length > 0 ? '导出含子页面与附件 (.zip)' : '导出含附件压缩包 (.zip)'}</button>
+                  <button type="button" onClick={() => { void saveCurrentDocument(transferContext, 'html') }}>导出为 HTML (.html)</button>
+                  <button type="button" onClick={() => window.setTimeout(() => window.print(), 0)}>打印 / 导出 PDF</button>
                   <ActionMenuDivider />
                 </>}
-                <button onClick={() => setFocusMode(true)}>专注模式（F11）</button>
-                {layout !== 'narrow' && <button onClick={() => { if (listVisible) setPagesOpen(false); else showList() }}>{listVisible ? '隐藏笔记列表' : '显示笔记列表'}（{keyHint('list')}）</button>}
+                <button type="button" onClick={() => setFocusMode(true)}>专注模式（F11）</button>
+                {layout !== 'narrow' && <button type="button" onClick={() => { if (listVisible) setPagesOpen(false); else showList() }}>{listVisible ? '隐藏笔记列表' : '显示笔记列表'}（{keyHint('list')}）</button>}
                 <ActionMenuDivider />
                 <span className="action-menu-heading">外观</span>
-                <button className={themePreference === 'light' ? 'selected' : undefined} onClick={() => onThemePreferenceChange?.('light')}>浅色</button>
-                <button className={themePreference === 'dark' ? 'selected' : undefined} onClick={() => onThemePreferenceChange?.('dark')}>深色</button>
-                <button className={themePreference === 'system' ? 'selected' : undefined} onClick={() => onThemePreferenceChange?.('system')}>跟随系统</button>
+                <button type="button" className={themePreference === 'light' ? 'selected' : undefined} onClick={() => onThemePreferenceChange?.('light')}>浅色</button>
+                <button type="button" className={themePreference === 'dark' ? 'selected' : undefined} onClick={() => onThemePreferenceChange?.('dark')}>深色</button>
+                <button type="button" className={themePreference === 'system' ? 'selected' : undefined} onClick={() => onThemePreferenceChange?.('system')}>跟随系统</button>
                 <ActionMenuDivider />
                 <span className="action-menu-heading">正文字体</span>
-                <button className={editorFont === 'sans' ? 'selected' : undefined} onClick={() => changeEditorFont('sans')}>现代无衬线</button>
-                <button className={editorFont === 'serif' ? 'selected' : undefined} onClick={() => changeEditorFont('serif')}>书刊衬线</button>
+                <button type="button" className={editorFont === 'sans' ? 'selected' : undefined} onClick={() => changeEditorFont('sans')}>现代无衬线</button>
+                <button type="button" className={editorFont === 'serif' ? 'selected' : undefined} onClick={() => changeEditorFont('serif')}>书刊衬线</button>
                 {(activeArea === 'notes' || activeArea === 'tasks') && hasActivePage && <>
                   <ActionMenuDivider />
-                  <button className="destructive-menu-item" onClick={() => listHandlersRef.current.remove(currentPage)}>移到回收站</button>
+                  <button type="button" className="destructive-menu-item" onClick={() => listHandlersRef.current.remove(currentPage)}>移到回收站</button>
                 </>}
               </ActionMenu>
             </div>
@@ -1492,136 +1618,150 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
         </aside>}
       </div>}
       {focusMode && <Button className="focus-exit" appearance="primary" shape="circular" icon={<FullScreenMinimize20Regular />} aria-label="退出聚焦模式" title="退出聚焦模式（Esc）" onClick={() => setFocusMode(false)} />}
-      {settingsOpen && <Suspense fallback={null}><SettingsCenter
-        initialPage={settingsPage}
-        theme={theme}
-        themePreference={themePreference}
-        accentColor={accentColor}
-        editorFont={editorFont}
-        syncState={syncState}
-        syncError={syncError}
-        syncProgress={syncProgress}
-        currentPageTitle={currentPage.title}
-        transferMessage={transferMessage}
-        dataRoot={dataRoot}
-        desktop={Boolean(window.notebookDesktop)}
-        aiService={import.meta.env.VITE_NOTEBOOK_AI_URL}
-        collaborationService={import.meta.env.VITE_NOTEBOOK_COLLAB_URL}
-        automationProposals={publicAutomationProposals}
-        automationNotebooks={notebooks.filter((notebook) => !notebook.locked)}
-        automationPages={pages.filter((page) => !page.locked)}
-        onApplyAutomationProposal={applyAutomationProposal}
-        onRejectAutomationProposal={rejectAutomationProposal}
-        privacyAvailable={notebooks.some((notebook) => notebook.locked)}
-        privacyConfigured={privacyConfigured}
-        privacyUnlocked={privacyUnlocked}
-        onClose={closeSettings}
-        onThemePreferenceChange={(preference) => onThemePreferenceChange?.(preference)}
-        onAccentColorChange={(color) => onAccentColorChange?.(color)}
-        onEditorFontChange={changeEditorFont}
-        onSyncNow={async (mode) => Boolean(await syncNow({ force: true, mode }))}
-        onMigrateFromSsh={async () => migrateSshToWebdav(automationRepository, WORKSPACE_ID)}
-        syncRepair={syncRepair}
-        onImport={() => chooseImport(transferContext)}
-        onExportPage={(format) => { void saveCurrentDocument(transferContext, format) }}
-        onPrint={() => { setSettingsOpen(false); window.setTimeout(() => window.print(), 0) }}
-        onExportWorkspace={() => { void runExport(transferContext).catch((error: unknown) => setTransferMessage(error instanceof Error ? error.message : '导出失败')) }}
-        onExportEncrypted={() => { setSettingsOpen(false); setEncryptedExportOpen(true) }}
-        onResetHistory={resetRevisionHistory}
-        onChooseDataRoot={window.notebookDesktop ? () => { void window.notebookDesktop?.storage.chooseDataRoot().catch((error: unknown) => setTransferMessage(error instanceof Error ? error.message : '数据目录更改失败')) } : undefined}
-        onPrivacyAction={() => { if (privacyUnlocked) lockPrivacy(); else { setSettingsOpen(false); requestPrivacyAccess() } }}
-      /></Suspense>}
-      {fullTextQuery !== undefined && <FullTextSearch
-        initialQuery={fullTextQuery}
-        search={searchHits}
-        notebookName={(sectionId) => notebookBySection.get(sectionId)?.name ?? ''}
-        onClose={() => setFullTextQuery(undefined)}
-        onOpen={(hit) => {
-          setFullTextQuery(undefined)
-          openPage(hit.page.id)
-          findInDocument({ pageId: hit.page.id, terms: hit.terms })
+      <AppDialogs
+        settingsOpen={settingsOpen}
+        settingsProps={{
+          initialPage: settingsPage,
+          theme,
+          themePreference,
+          accentColor,
+          editorFont,
+          syncState,
+          syncError,
+          syncProgress,
+          currentPageTitle: currentPage.title,
+          currentNotebookName: exportNotebookTarget && (!exportNotebookTarget.locked || privacyUnlocked) ? exportNotebookTarget.name : undefined,
+          transferMessage,
+          dataRoot,
+          desktop: Boolean(window.notebookDesktop),
+          aiService: import.meta.env.VITE_NOTEBOOK_AI_URL,
+          collaborationService: import.meta.env.VITE_NOTEBOOK_COLLAB_URL,
+          automationProposals: publicAutomationProposals,
+          automationNotebooks: notebooks.filter((notebook) => !notebook.locked),
+          automationPages: pages.filter((page) => !page.locked),
+          onApplyAutomationProposal: applyAutomationProposal,
+          onRejectAutomationProposal: rejectAutomationProposal,
+          privacyAvailable: notebooks.some((notebook) => notebook.locked),
+          privacyConfigured,
+          privacyUnlocked,
+          onClose: closeSettings,
+          onThemePreferenceChange: (preference) => onThemePreferenceChange?.(preference),
+          onAccentColorChange: (color) => onAccentColorChange?.(color),
+          onEditorFontChange: changeEditorFont,
+          onSyncNow: async (mode) => Boolean(await syncNow({ force: true, mode })),
+          onMigrateFromSsh: async () => migrateSshToWebdav(automationRepository, WORKSPACE_ID),
+          syncRepair,
+          onImport: () => chooseImport(transferContext),
+          onExportPage: (format) => { void saveCurrentDocument(transferContext, format) },
+          onExportPageArchive: hasActivePage && activeArea === 'notes' ? () => { void exportMarkdownArchive(transferContext, { kind: 'page-tree', pageId: currentPage.id }) } : undefined,
+          onExportNotebookMarkdown: exportNotebookTarget && (!exportNotebookTarget.locked || privacyUnlocked) ? () => { void exportMarkdownArchive(transferContext, { kind: 'notebook', notebookId: exportNotebookTarget.id }) } : undefined,
+          onExportAllMarkdown: () => { void exportMarkdownArchive(transferContext, { kind: 'all' }) },
+          onPrint: () => { setSettingsOpen(false); window.setTimeout(() => window.print(), 0) },
+          onExportWorkspace: () => { void runExport(transferContext).catch((error: unknown) => notifyTransfer(error instanceof Error ? error.message : '导出失败')) },
+          onExportEncrypted: () => { setSettingsOpen(false); setEncryptedExportOpen(true) },
+          onResetHistory: resetRevisionHistory,
+          onChooseDataRoot: window.notebookDesktop ? () => { void window.notebookDesktop?.storage.chooseDataRoot().catch((error: unknown) => notifyTransfer(error instanceof Error ? error.message : '数据目录更改失败')) } : undefined,
+          onPrivacyAction: () => { if (privacyUnlocked) lockPrivacy(); else { setSettingsOpen(false); requestPrivacyAccess() } },
         }}
-      />}
-      <Suspense fallback={null}><CommandPalette
-        open={commandPaletteOpen}
-        items={paletteItems}
-        searchPageIds={searchPalettePageIds}
-        onClose={() => setCommandPaletteOpen(false)}
-      /></Suspense>
-      {referenceHelpOpen && <Suspense fallback={null}><ReferenceHelpDialog onClose={() => setReferenceHelpOpen(false)} /></Suspense>}
-      {createRequest && <CreateItemDialog kind={createRequest} onClose={() => setCreateRequest(undefined)} onCreate={async (name) => {
-        if (createRequest === 'notebook') chooseScope({ kind: 'notebook', id: await createNotebook(name) })
-        else {
-          const created = await createSection(activeNotebook, name)
-          openPage(created.pageId, { sectionId: created.sectionId, kind: 'document', trash: false })
-        }
-        setCreateRequest(undefined)
-      }} />}
-      {renameRequest && <RenameItemDialog request={renameRequest} onClose={() => setRenameRequest(undefined)} onRename={async (name) => {
-        await renameNotebook(renameRequest.id, name)
-        setRenameRequest(undefined)
-      }} />}
-      {inbox.entries && <InboxDialog
-        entries={inbox.entries}
-        onEntriesChange={inbox.setEntries}
-        pages={accessiblePages}
-        notebooks={notebooks.filter((notebook) => !notebook.locked || privacyUnlocked)}
-        tags={tags.map((tag) => tag.name)}
-        htmlToMarkdown={(html) => documentToMarkdown(htmlToDocument(html))}
-        onReadClipboard={window.notebookDesktop?.clipboard.snapshot ? inbox.readClipboardNow : undefined}
-        onPickFiles={() => void inbox.pickFiles()}
-        onFile={fileInboxItems}
-        onOpenPage={(pageId) => { inbox.close(); setAssistant(undefined); setBrowse('tree'); openRecentPage(pageId) }}
-        onClose={inbox.close}
-        openAISettings={() => { setSettingsPage('automation'); setSettingsOpen(true) }}
-      />}
-      {textImport && <ImportDialog
-        files={textImport.files}
-        pages={accessiblePages}
-        notebooks={notebooks.filter((notebook) => !notebook.locked || privacyUnlocked)}
-        initialTarget={textImport.target}
-        onClose={() => setTextImport(undefined)}
-        onImport={async (files, target) => {
+        fullTextQuery={fullTextQuery}
+        searchHits={searchHits}
+        notebookNameForSection={(sectionId) => notebookBySection.get(sectionId)?.name ?? ''}
+        onCloseFullText={() => setFullTextQuery(undefined)}
+        onOpenPage={openPage}
+        commandPaletteOpen={commandPaletteOpen}
+        paletteItems={paletteItems}
+        searchPalettePageIds={searchPalettePageIds}
+        onCloseCommandPalette={() => setCommandPaletteOpen(false)}
+        referenceHelpOpen={referenceHelpOpen}
+        onCloseReferenceHelp={() => setReferenceHelpOpen(false)}
+        createRequest={createRequest}
+        onCloseCreateRequest={() => setCreateRequest(undefined)}
+        onCreateItem={async (name) => {
+          if (createRequest === 'notebook') chooseScope({ kind: 'notebook', id: await createNotebook(name) })
+          else {
+            const created = await createSection(activeNotebook, name)
+            openPage(created.pageId, { sectionId: created.sectionId, kind: 'document', trash: false })
+          }
+          setCreateRequest(undefined)
+        }}
+        renameRequest={renameRequest}
+        onCloseRenameRequest={() => setRenameRequest(undefined)}
+        onRenameItem={async (name) => {
+          if (!renameRequest) return
+          await renameNotebook(renameRequest.id, name)
+          setRenameRequest(undefined)
+        }}
+        inboxProps={inbox.entries ? {
+          entries: inbox.entries,
+          onEntriesChange: inbox.setEntries,
+          pages: accessiblePages,
+          notebooks: notebooks.filter((notebook) => !notebook.locked || privacyUnlocked),
+          tags: tags.map((tag) => tag.name),
+          htmlToMarkdown: (html) => documentToMarkdown(htmlToDocument(html)),
+          onReadClipboard: window.notebookDesktop?.clipboard.snapshot ? inbox.readClipboardNow : undefined,
+          onPickFiles: () => void inbox.pickFiles(),
+          onFile: fileInboxItems,
+          onOpenPage: (pageId) => { inbox.close(); setAssistant(undefined); setBrowse('tree'); openRecentPage(pageId) },
+          onClose: inbox.close,
+          openAISettings,
+        } : undefined}
+        textImport={textImport}
+        accessiblePages={accessiblePages}
+        unlockedNotebooks={notebooks.filter((notebook) => !notebook.locked || privacyUnlocked)}
+        onCloseTextImport={() => setTextImport(undefined)}
+        onImportTextFiles={async (files, target) => {
           const outcome = await importTextFiles(files, target)
           if (target.parentPageId) setExpandedPageIds((current) => current.has(target.parentPageId!) ? current : new Set([...current, target.parentPageId!]))
           if (outcome.createdIds[0]) openRecentPage(outcome.createdIds[0])
           return outcome
         }}
-      />}
-      {movePageRequest && <MovePageDialog page={movePageRequest} pages={accessiblePages.filter((page) => page.kind !== 'task')} notebooks={notebooks.filter((notebook) => !notebook.locked || privacyUnlocked)} onClose={() => setMovePageRequest(undefined)} onMove={async (targetPageId, position) => {
-        const target = accessiblePages.find((page) => page.id === targetPageId)
-        if (!target) throw new Error('目标页面不存在')
-        await movePageRelative(movePageRequest.id, target, position)
-        setMovePageRequest(undefined)
-      }} />}
-      {iconPickerPage && <PageIconPicker
-        page={iconPickerPage}
-        onClose={() => setIconPickerPage(undefined)}
-        onSelect={async (icon) => {
+        movePageRequest={movePageRequest}
+        onCloseMovePage={() => setMovePageRequest(undefined)}
+        onMovePage={async (targetPageId, position) => {
+          if (!movePageRequest) return
+          const target = accessiblePages.find((page) => page.id === targetPageId)
+          if (!target) throw new Error('目标页面不存在')
+          await movePageRelative(movePageRequest.id, target, position)
+          setMovePageRequest(undefined)
+        }}
+        iconPickerPage={iconPickerPage}
+        onCloseIconPicker={() => setIconPickerPage(undefined)}
+        onSelectIcon={async (icon) => {
+          if (!iconPickerPage) return
           await updatePage(iconPickerPage.id, { icon })
           setIconPickerPage(undefined)
         }}
-      />}
-      {encryptedExportOpen && <BackupPasswordDialog mode="create" onClose={() => setEncryptedExportOpen(false)} onSubmit={async (passphrase) => { await runEncryptedExport(transferContext, passphrase); setEncryptedExportOpen(false) }} />}
-      {encryptedImportRequest && <BackupPasswordDialog mode="unlock" filename={encryptedImportRequest.file.name} onClose={() => setEncryptedImportRequest(undefined)} onSubmit={async (passphrase) => {
-        const request = encryptedImportRequest
-        const decrypted = await decryptBackup(request.file.data, passphrase)
-        setEncryptedImportRequest(undefined)
-        await runImport(transferContext, [...request.rest, { name: request.file.name.replace(/\.nbx$/i, '.zip'), data: decrypted }])
-      }} />}
-      {privacyPrompt && <PrivacyPasswordDialog mode={privacyPrompt.mode} onClose={() => setPrivacyPrompt(undefined)} onSubmit={async (passphrase) => {
-        if (privacyPrompt.mode === 'setup') {
-          await configurePrivacyLock(passphrase)
-          setPrivacyConfigured(true)
-        } else if (!(await verifyPrivacyLock(passphrase))) throw new Error('密码不正确')
-        const notebookId = privacyPrompt.notebookId
-        setPrivacyUnlocked(true)
-        setPrivacyPrompt(undefined)
-        if (notebookId) window.setTimeout(() => activateNotebook(notebookId), 0)
-      }} />}
-      {referencePickerOpen && <Suspense fallback={null}><ReferencePicker pages={accessiblePages} currentPageId={currentPage.id} loadDocument={loadDocument} saveDocument={saveDocument} onClose={() => setReferencePickerOpen(false)} /></Suspense>}
-      <ConfirmDialogHost />
-      <ToastHost />
+        encryptedExportOpen={encryptedExportOpen}
+        onCloseEncryptedExport={() => setEncryptedExportOpen(false)}
+        onSubmitEncryptedExport={async (passphrase) => { await runEncryptedExport(transferContext, passphrase); setEncryptedExportOpen(false) }}
+        encryptedImportRequest={encryptedImportRequest}
+        onCloseEncryptedImport={() => setEncryptedImportRequest(undefined)}
+        onSubmitEncryptedImport={async (passphrase) => {
+          if (!encryptedImportRequest) return
+          const request = encryptedImportRequest
+          const decrypted = await decryptBackup(request.file.data, passphrase)
+          setEncryptedImportRequest(undefined)
+          await runImport(transferContext, [...request.rest, { name: request.file.name.replace(/\.nbx$/i, '.zip'), data: decrypted }])
+        }}
+        privacyPrompt={privacyPrompt}
+        onClosePrivacyPrompt={() => setPrivacyPrompt(undefined)}
+        onSubmitPrivacyPrompt={async (passphrase) => {
+          if (!privacyPrompt) return
+          if (privacyPrompt.mode === 'setup') {
+            await configurePrivacyLock(passphrase)
+            setPrivacyConfigured(true)
+          } else if (!(await verifyPrivacyLock(passphrase))) throw new Error('密码不正确')
+          const notebookId = privacyPrompt.notebookId
+          setPrivacyUnlocked(true)
+          setPrivacyPrompt(undefined)
+          if (notebookId) window.setTimeout(() => activateNotebook(notebookId), 0)
+        }}
+        referencePickerOpen={referencePickerOpen}
+        currentPageId={currentPage.id}
+        loadDocument={loadDocument}
+        saveDocument={saveDocument}
+        onCloseReferencePicker={() => setReferencePickerOpen(false)}
+      />
     </div>
   )
 }

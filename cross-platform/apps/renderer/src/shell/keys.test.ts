@@ -6,6 +6,7 @@ const press = (key: string, modifiers: Partial<Record<'metaKey' | 'ctrlKey' | 'a
 describe('shell shortcuts', () => {
   test('Mac: ⌘ is the main key, ⌃⌘ toggles the panes', () => {
     expect(shellShortcutAction(press('n', { metaKey: true }), false, true)).toBe('create')
+    expect(shellShortcutAction(press('N', { metaKey: true, shiftKey: true }), true, true)).toBe('createPending')
     expect(shellShortcutAction(press('f', { metaKey: true }), false, true)).toBe('search')
     expect(shellShortcutAction(press('f', { metaKey: true }), true, true)).toBeUndefined()
     expect(shellShortcutAction(press('F', { metaKey: true, shiftKey: true }), true, true)).toBe('fullTextSearch')
@@ -16,6 +17,7 @@ describe('shell shortcuts', () => {
   })
   test('Windows and Linux: Ctrl is the main key, Ctrl+Shift toggles the panes', () => {
     expect(shellShortcutAction(press('n', { ctrlKey: true }), false, false)).toBe('create')
+    expect(shellShortcutAction(press('N', { ctrlKey: true, shiftKey: true }), false, false)).toBe('createPending')
     expect(shellShortcutAction(press('f', { ctrlKey: true }), false, false)).toBe('search')
     expect(shellShortcutAction(press('f', { ctrlKey: true }), true, false)).toBeUndefined()
     expect(shellShortcutAction(press('F', { ctrlKey: true, shiftKey: true }), true, false)).toBe('fullTextSearch')

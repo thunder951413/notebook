@@ -22,6 +22,7 @@ export interface PageTreeRowActions {
   requestMove: (page: PageSummary) => void
   trashPage: (page: PageSummary) => void
   importInto?: (page: PageSummary) => void
+  exportMarkdown?: (page: PageSummary, includeChildren?: boolean) => void
 }
 
 export interface PageTreeRowProps {
@@ -59,6 +60,10 @@ function PageTreeRowImpl({ page, depth, hasChildren, childCount, variant, select
     {(!page.notebookRoot || variant === 'pages') && <button onClick={() => actions.duplicatePage(page)}>创建副本</button>}
     {page.parentPageId && <button onClick={() => actions.promoteToRoot(page, variant)}>提升为顶层页面</button>}
     {actions.importInto && <button onClick={() => actions.importInto?.(page)}>导入文件到此页面下…</button>}
+    {actions.exportMarkdown && (hasChildren ? <>
+      <button onClick={() => actions.exportMarkdown?.(page, true)}>导出此目录为 Markdown (.zip)</button>
+      {(!page.notebookRoot || Boolean(page.preview.trim())) && <button onClick={() => actions.exportMarkdown?.(page, false)}>仅导出当前页 (.md)</button>}
+    </> : <button onClick={() => actions.exportMarkdown?.(page, false)}>导出为 Markdown (.md)</button>)}
     <button onClick={() => actions.requestMove(page)}>{variant === 'navigation' ? '移动到…' : '移动到其他分区…'}</button>
     <ActionMenuDivider />
     <button className="destructive-menu-item" onClick={() => actions.trashPage(page)}>移到回收站</button>

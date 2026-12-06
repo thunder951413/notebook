@@ -55,7 +55,7 @@ export function usePageTreeMoves({ notebookRecords, sectionRecords, pageRecords,
     })
   }, [notebookRecords, pageRecords, reload, sectionRecords])
 
-  const promotePageToNotebookRoot = useCallback(async (pageId: string, targetRootPageId?: string, position: 'before' | 'after' = 'after') => {
+  const promotePageToNotebookRoot = useCallback(async (pageId: string, targetRootPageId?: string, position: 'before' | 'after' = 'after', targetNotebookId?: string) => {
     return enqueuePageMutation(pageId, async () => {
       const page = await repository.getPage(pageId)
       if (!page || page.deletedAt) throw new Error('找不到要提升的页面')
@@ -63,7 +63,7 @@ export function usePageTreeMoves({ notebookRecords, sectionRecords, pageRecords,
       if (!sourceSection) throw new Error('页面不属于有效笔记本')
       const targetRoot = targetRootPageId ? pageRecords.find((item) => item.id === targetRootPageId) : undefined
       const targetSection = targetRoot ? sectionRecords.find((item) => item.id === targetRoot.sectionId) : undefined
-      const notebookId = targetSection?.notebookId ?? sourceSection.notebookId
+      const notebookId = targetSection?.notebookId ?? targetNotebookId ?? sourceSection.notebookId
       const notebookSections = sectionRecords
         .filter((item) => item.notebookId === notebookId)
         .sort((left, right) => left.sortOrder - right.sortOrder)
@@ -148,5 +148,44 @@ export function usePageTreeMoves({ notebookRecords, sectionRecords, pageRecords,
     return sourceSection.id
   }, [notebookRecords, reload, sectionRecords])
 
-  return { movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot }
+  /**
+   * A page (with its subtree) becomes the last top-level page of `notebookId`.
+   * A page that is already top-level keeps its transparent Section, which
+   * simply changes notebook; a child page gets a Section of its own.
+   * Returns the page's Section afterwards.
+   */
+  const movePageToNotebookTop = useCallback(async (pageId: string, notebookId: string): Promise<string> => {
+    const current = await repository.getPage(pageId)
+    if (!current || current.deletedAt) throw new Error('找不到要移动的页面')
+    const rootSectionId = notebookRootSectionId(current)
+    const ownSection = rootSectionId && rootSectionId === current.sectionId ? sectionRecords.find((item) => item.id === rootSectionId) : undefined
+    if (!ownSection) return promotePageToNotebookRoot(pageId, undefined, 'after', notebookId)
+    if (ownSection.notebookId === notebookId) return ownSection.id
+    return enqueuePageMutation(pageId, async () => {
+      const now = new Date().toISOString()
+      const siblings = sectionRecords.filter((item) => item.notebookId === notebookId && item.id !== ownSection.id)
+      const sortOrder = Math.max(-1, ...siblings.map((item) => item.sortOrder)) + 1
+      const targetLocked = notebookRecords.find((item) => item.id === notebookId)?.locked ? true : undefined
+      await repository.saveSection({ ...ownSection, notebookId, sortOrder, updatedAt: now })
+      let cursor: string | undefined
+      do {
+        const batch = await repository.listPages({ workspaceId: WORKSPACE_ID, sectionId: ownSection.id, includeDeleted: true, limit: 500, cursor })
+        for (const sectionPage of batch.items) {
+          await repository.savePage({
+            ...sectionPage,
+            locked: targetLocked,
+            sortOrder: sectionPage.id === pageId ? sortOrder * 1000 : sectionPage.sortOrder,
+            treeUpdatedAt: now,
+            updatedAt: sectionPage.id === pageId ? now : sectionPage.updatedAt,
+            syncStatus: 'pending',
+          })
+        }
+        cursor = batch.nextCursor
+      } while (cursor)
+      await reload()
+      return ownSection.id
+    })
+  }, [notebookRecords, promotePageToNotebookRoot, reload, sectionRecords])
+
+  return { movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot, movePageToNotebookTop }
 }

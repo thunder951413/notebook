@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { HocuspocusProvider } from '@hocuspocus/provider'
-import * as Y from 'yjs'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
+import type * as Y from 'yjs'
 
 type CollaborationStatus = 'loading' | 'offline' | 'connecting' | 'connected' | 'error'
 
 export interface CollaborativeDocumentSession {
-  document: Y.Doc
+  document?: Y.Doc
   provider?: HocuspocusProvider
   status: CollaborationStatus
   readOnly?: boolean
@@ -19,16 +19,16 @@ async function getAccessToken() {
 }
 
 export function useCollaborativeDocument(workspaceId: string, pageId: string) {
-  // Without a collaboration server the session is fully synchronous: creating
-  // it in the initializer avoids a spurious loading frame on every page open.
+  // Without a collaboration server the session is fully synchronous and never
+  // loads Yjs or Hocuspocus into the initial bundle.
   const [session, setSession] = useState<CollaborativeDocumentSession | undefined>(() => (
-    collaborationUrl ? undefined : { document: new Y.Doc(), status: 'offline' }
+    collaborationUrl ? undefined : { status: 'offline' }
   ))
 
   useEffect(() => {
     if (!collaborationUrl) return
     let disposed = false
-    const document = new Y.Doc()
+    let document: Y.Doc | undefined
     const documentName = `${workspaceId}:page:${pageId}`
     let provider: HocuspocusProvider | undefined
     let readOnly = true
@@ -36,8 +36,13 @@ export function useCollaborativeDocument(workspaceId: string, pageId: string) {
     let authenticationFailed = false
 
     void (async () => {
-      const token = await getAccessToken()
+      const [token, { HocuspocusProvider }, Y] = await Promise.all([
+        getAccessToken(),
+        import('@hocuspocus/provider'),
+        import('yjs'),
+      ])
       if (disposed) return
+      document = new Y.Doc()
       provider = new HocuspocusProvider({
         url: collaborationUrl,
         name: documentName,
@@ -68,7 +73,7 @@ export function useCollaborativeDocument(workspaceId: string, pageId: string) {
     return () => {
       disposed = true
       provider?.destroy()
-      document.destroy()
+      document?.destroy()
     }
   }, [pageId, workspaceId])
 

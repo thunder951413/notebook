@@ -39,7 +39,18 @@ export default defineConfig({
     emptyOutDir: true,
     // WKWebView on macOS 13+ (Safari 16).
     target: 'safari16',
-    chunkSizeWarningLimit: 4000,
+    chunkSizeWarningLimit: 1000,
     sourcemap: 'hidden',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return
+          if (id.includes('/katex/')) return 'vendor-katex'
+          if (id.includes('/dexie/')) return 'vendor-storage'
+          if (id.includes('/yjs/') || id.includes('/@hocuspocus/') || id.includes('/lib0/')) return 'vendor-collab'
+          if (id.includes('/@tiptap/') || id.includes('/prosemirror-') || id.includes('/highlight.js/') || id.includes('/lowlight/')) return 'vendor-editor'
+        },
+      },
+    },
   },
 })

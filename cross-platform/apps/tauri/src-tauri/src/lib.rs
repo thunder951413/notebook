@@ -112,6 +112,10 @@ fn renderer_flush_complete(state: State<'_, AppState>, request_id: String, error
 }
 
 fn request_quit(app: &AppHandle) {
+    request_quit_inner(app, false);
+}
+
+fn request_quit_inner(app: &AppHandle, install_update: bool) {
     let state = app.state::<AppState>();
     if state.quit_in_progress.swap(true, Ordering::SeqCst) {
         return;
@@ -136,6 +140,19 @@ fn request_quit(app: &AppHandle) {
                 app.state::<AppState>().quit_in_progress.store(false, Ordering::SeqCst);
                 return;
             }
+        }
+        if install_update {
+            let install_app = app.clone();
+            let prepared = tauri::async_runtime::spawn_blocking(move || updater::prepare_install(&install_app))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|res| res);
+            if let Err(error) = prepared {
+                record(&app, EventInput::new("error", "update", "install", "failed").message(error));
+                app.state::<AppState>().quit_in_progress.store(false, Ordering::SeqCst);
+                return;
+            }
+            record(&app, EventInput::new("info", "update", "install", "started"));
         }
         record(&app, EventInput::new("info", "app", "stopped", "success"));
         app.state::<AppState>().quitting.store(true, Ordering::SeqCst);
@@ -290,17 +307,32 @@ async fn files_pick_open(app: AppHandle) -> CommandResult<Vec<PickedFile>> {
     })
     .await
     .map_err(|e| e.to_string())?;
-    let mut files = Vec::new();
-    for file in picked.unwrap_or_default() {
-        let path = file.into_path().map_err(|e| e.to_string())?;
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let data = std::fs::read(&path).map_err(|e| format!("无法读取 {name}：{e}"))?;
-        if data.len() > MAX_FILE_BYTES {
-            return Err(format!("{name} 超过 100 MB 导入上限"));
+    let paths: Vec<std::path::PathBuf> = picked
+        .unwrap_or_default()
+        .into_iter()
+        .map(|file| file.into_path().map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let meta = std::fs::metadata(&path).map_err(|e| format!("无法读取 {name}：{e}"))?;
+            if !meta.is_file() {
+                return Err(format!("{name} 不是普通文件"));
+            }
+            if meta.len() > MAX_FILE_BYTES as u64 {
+                return Err(format!("{name} 超过 100 MB 导入上限"));
+            }
+            let data = std::fs::read(&path).map_err(|e| format!("无法读取 {name}：{e}"))?;
+            if data.len() > MAX_FILE_BYTES {
+                return Err(format!("{name} 超过 100 MB 导入上限"));
+            }
+            files.push(PickedFile { name, data_base64: base64::engine::general_purpose::STANDARD.encode(data) });
         }
-        files.push(PickedFile { name, data_base64: base64::engine::general_purpose::STANDARD.encode(data) });
-    }
-    Ok(files)
+        Ok(files)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn atomic_write(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
@@ -472,9 +504,24 @@ async fn files_pick_save(app: AppHandle, suggested_name: String, data_base64: St
     if data.len() > MAX_FILE_BYTES {
         return Err("导出文件超过 100 MB 上限".into());
     }
-    let target = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_file_name(suggested_name).blocking_save_file())
-        .await
-        .map_err(|e| e.to_string())?;
+    let target = tauri::async_runtime::spawn_blocking(move || {
+        let ext = std::path::Path::new(&suggested_name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase());
+        let builder = app.dialog().file().set_file_name(&suggested_name);
+        let builder = match ext.as_deref() {
+            Some("md" | "markdown") => builder.add_filter("Markdown 文档", &["md", "markdown"]),
+            Some("html" | "htm") => builder.add_filter("HTML 网页", &["html", "htm"]),
+            Some("zip") => builder.add_filter("ZIP 压缩包", &["zip"]),
+            Some("nbx") => builder.add_filter("Notebook 加密备份", &["nbx"]),
+            Some("json") => builder.add_filter("JSON 文件", &["json"]),
+            _ => builder,
+        };
+        builder.blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     let Some(target) = target else { return Ok(false) };
     let path = target.into_path().map_err(|e| e.to_string())?;
     atomic_write(&path, &data).map_err(|e| format!("无法保存文件：{e}"))?;
@@ -618,10 +665,11 @@ async fn update_download(app: AppHandle) -> updater::UpdateState {
 
 /// Swaps in the downloaded version after a normal, saving quit.
 #[tauri::command]
-fn update_install(app: AppHandle) -> CommandResult<bool> {
-    updater::prepare_install(&app)?;
-    record(&app, EventInput::new("info", "update", "install", "started"));
-    request_quit(&app);
+async fn update_install(app: AppHandle) -> CommandResult<bool> {
+    // Only stage and spawn the installer helper after flush_renderer succeeds
+    // (or the user confirms quitting), so cancelling quit never leaves a
+    // detached updater waiting to overwrite the app later.
+    request_quit_inner(&app, true);
     Ok(true)
 }
 

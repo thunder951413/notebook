@@ -70,6 +70,7 @@ html[data-shell="tauri"]:not([data-platform="windows"]) .fluent-root.theme-dark 
    native glass behind the page (the solid tokens above are used as they are)
    and nothing has to leave room for the Mac traffic lights. */
 html[data-platform="windows"] body { background: #ebe9ee; }
+html[data-platform="windows"][data-theme="dark"] body { background: #161619; }
 html[data-platform="windows"] .sidebar-titlebar { padding-left: 10px; }
 html[data-platform="windows"] .sidebar-closed .note-list-header,
 html[data-platform="windows"] .layout-medium .note-list-header,
@@ -782,13 +783,24 @@ html[data-shell="tauri"] .theme-dark .note-list-section.sticky { background: rgb
 
 /* Modal sheets: a lighter scrim so the glass reads as glass, and a denser
    material for long forms (settings) so text stays crisp. */
-.app-shell .command-palette-backdrop, .app-shell .settings-backdrop { background: rgba(24, 16, 30, .16); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.app-shell .command-palette { border-radius: 16px; }
-.app-shell .settings-center {
+@keyframes modal-enter {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.app-shell .command-palette-backdrop, .app-shell .settings-backdrop { background: rgba(24, 16, 30, .18); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.app-shell .command-palette { border-radius: 16px; animation: modal-enter 140ms var(--ease-out); }
+.app-shell .settings-dialog {
   border: 1px solid var(--float-edge);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  box-shadow: var(--float-shadow);
+  -webkit-backdrop-filter: blur(44px) saturate(1.7);
+  backdrop-filter: blur(44px) saturate(1.7);
+  animation: modal-enter 140ms var(--ease-out);
+}
+.app-shell .settings-center {
   border-radius: 18px;
   background: color-mix(in srgb, var(--paper) 90%, transparent);
-  box-shadow: var(--float-shadow);
   -webkit-backdrop-filter: blur(50px) saturate(1.8);
   backdrop-filter: blur(50px) saturate(1.8);
 }
@@ -1130,3 +1142,34 @@ html[data-shell="tauri"] .theme-dark .note-list-section.sticky { background: rgb
 .empty-parent-page nav button > svg:last-child { flex: none; color: var(--ink-3); }
 .empty-parent-page-compose { align-self: flex-start; margin-left: 10px; padding: 6px 4px; border: 0; color: var(--ink-3); background: transparent; font-size: 13.5px; cursor: text; }
 .empty-parent-page-compose:hover, .empty-parent-page-compose:focus-visible { color: var(--ink-2); }
+
+/* ------------------------------------------------------------ 待处理 (pending notes, AI filing) */
+.pending-card { display: flex; align-items: flex-start; gap: 10px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 12px; color: var(--ink-2); background: color-mix(in srgb, var(--accent) 3%, var(--paper)); font-size: 12.5px; }
+.pending-card.has-suggestion { border-color: var(--accent-border); background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
+.pending-card-icon { display: grid; flex: none; place-items: center; padding-top: 2px; color: var(--accent); }
+.pending-card-body { display: flex; min-width: 0; flex: 1; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.pending-card-text { display: flex; min-width: 0; flex: 1 1 240px; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; line-height: 1.5; }
+.pending-card-text strong { color: var(--ink); font-weight: 650; }
+.pending-card-text small { flex-basis: 100%; color: var(--ink-3); font-size: 11.5px; }
+.pending-card-confidence { padding: 0 6px; border-radius: 6px; color: var(--accent-strong); background: var(--accent-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.theme-dark .pending-card-confidence { color: var(--accent-dark-foreground); background: var(--accent-dark-soft); }
+.pending-card-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pending-card-actions button, .pending-toolbar button, .pending-card-actions select, .pending-toolbar select { height: 26px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: 7px; color: var(--ink-2); background: var(--paper); font-size: 12px; cursor: pointer; }
+.pending-card-actions button:hover:not(:disabled), .pending-toolbar button:hover:not(:disabled) { color: var(--ink); background: var(--hover); }
+.pending-card-actions button.primary, .pending-toolbar button.primary { border-color: transparent; color: #fff; background: var(--accent); font-weight: 600; }
+.pending-card-actions button.primary:hover:not(:disabled), .pending-toolbar button.primary:hover:not(:disabled) { color: #fff; background: var(--accent-strong); }
+.pending-card-actions button:disabled, .pending-toolbar button:disabled { opacity: .5; cursor: default; }
+.pending-location-select { max-width: 200px; }
+.pending-rename { width: 140px; height: 24px; padding: 0 6px; border: 1px solid var(--accent-border); border-radius: 6px; color: var(--ink); background: var(--paper); font: inherit; }
+.pending-toolbar { display: flex; flex: none; flex-direction: column; gap: 6px; margin: 0 10px 8px; }
+.pending-toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pending-toolbar-row select { max-width: 150px; }
+.pending-toolbar-hint { color: var(--ink-2); font-size: 12px; }
+.pending-toolbar-hint button { margin-left: 6px; }
+.pending-log { font-size: 12px; }
+.pending-log-toggle.pending-log-toggle { height: 22px; padding: 0 4px; border: 0; color: var(--ink-3); background: transparent; }
+.pending-log ul { margin: 2px 0 0; padding: 4px; border: 1px solid var(--hairline); border-radius: 9px; list-style: none; }
+.pending-log li { display: flex; align-items: center; gap: 6px; padding: 2px 4px; }
+.pending-log .pending-log-title { overflow: hidden; max-width: 40%; height: auto; padding: 0; border: 0; color: var(--ink); background: transparent; text-overflow: ellipsis; white-space: nowrap; }
+.pending-log-meta { overflow: hidden; min-width: 0; flex: 1; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+.pending-log .pending-log-undo { display: grid; width: 22px; height: 22px; padding: 0; place-items: center; border: 0; background: transparent; }

@@ -18,6 +18,7 @@ import { recordDiagnosticEvent, rendererErrorDetails } from '../diagnostics/diag
 import { adoptOrphanPhoneSections, restoreBatchIds, treePageIds, WORKSPACE_ID, repository, db, REFERENCE_INDEX_VERSION_KEY, emptyEditorDocument, recordDocumentFailure, ensureNotebookPageRoots, ensurePagePrivacyMatchesNotebook, editorDocumentFromStorage, documentNeedsAssets, rebuildReferenceIndex, enqueuePageMutation, hasPendingPageMutation } from './workspaceStore'
 import { seedNotebooks, seedSections, seedPages, tagMap, toPageSummary, demoSeedAllowed } from './workspaceSeed'
 import { useWorkspaceSync } from './useWorkspaceSync'
+import { PENDING_NOTEBOOK_EMOJI, PENDING_NOTEBOOK_ID, PENDING_NOTEBOOK_NAME } from '../workspaceNavigation'
 import { usePageTreeMoves } from './usePageTreeMoves'
 
 export { WORKSPACE_ID, STARTUP_NOTEBOOK_ID, STARTUP_SECTION_ID, STARTUP_PAGE_ID, automationRepository } from './workspaceStore'
@@ -464,11 +465,20 @@ export function useWorkspaceData() {
     return page.id
   }, [pageRecords, privateSectionIds, putLoadedDocument])
 
-  const createNotebook = useCallback(async (name: string) => {
+  const createNotebook = useCallback(async (name: string, emoji = '📒') => {
     const now = new Date().toISOString()
-    const notebook: Notebook = { id: crypto.randomUUID(), workspaceId: WORKSPACE_ID, name, emoji: '📒', sortOrder: notebookRecords.length, createdAt: now, updatedAt: now }
+    const notebook: Notebook = { id: crypto.randomUUID(), workspaceId: WORKSPACE_ID, name, emoji, sortOrder: notebookRecords.length, createdAt: now, updatedAt: now }
     await repository.saveNotebook(notebook); await reload(); return notebook.id
   }, [notebookRecords.length, reload])
+
+  /** The 待处理 system notebook, created on first use (same ID on every device). */
+  const ensurePendingNotebook = useCallback(async () => {
+    if (notebookRecords.some((notebook) => notebook.id === PENDING_NOTEBOOK_ID)) return PENDING_NOTEBOOK_ID
+    const now = new Date().toISOString()
+    await repository.saveNotebook({ id: PENDING_NOTEBOOK_ID, workspaceId: WORKSPACE_ID, name: PENDING_NOTEBOOK_NAME, emoji: PENDING_NOTEBOOK_EMOJI, sortOrder: -1, createdAt: now, updatedAt: now })
+    await reload()
+    return PENDING_NOTEBOOK_ID
+  }, [notebookRecords, reload])
 
   const createSection = useCallback(async (notebookId: string, name: string) => {
     const now = new Date().toISOString()
@@ -594,7 +604,7 @@ export function useWorkspaceData() {
     if (renamed) await updateTitleLinksAfterRename(renamed.from, renamed.to, replaceById(pageRecordsRef.current, renamed.saved))
   }, [updateTitleLinksAfterRename])
 
-  const { movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot } = usePageTreeMoves({ notebookRecords, sectionRecords, pageRecords, reload })
+  const { movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot, movePageToNotebookTop } = usePageTreeMoves({ notebookRecords, sectionRecords, pageRecords, reload })
 
 
   const loadTaskSteps = useCallback((pageId: string) => repository.listTaskSteps(pageId), [])
@@ -837,7 +847,7 @@ export function useWorkspaceData() {
       deviceId: legacyDeviceId(),
     })
   }, [])
-  return { emptyTrash, notebooks, pages, trashPages, documents, setActiveDocument, referenceIndexRevision, syncState, syncError, syncProgress, syncIssues, syncNow, requestBoundarySync, reloadWorkspace: reload, loadDocument, saveDocument, saveDocumentSection, stageDocument, loadBacklinks, loadUnlinkedMentions, createPage, createNotebook, createSection, renameNotebook, deleteNotebook, renameSection, deleteSection, duplicatePage, updatePage, movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot, loadTaskSteps, saveTaskSteps, importFiles, importTextFiles, exportWorkspace, loadAssets, saveAsset, openAsset, getAssetContent, searchWorkspace, searchWorkspaceHits, searchWorkspaceCandidates, moveToTrash, restorePage, purgePage, loadRevisions, createManualRevision, resetRevisionHistory, restoreRevision, loadReadingPosition, saveReadingPosition, getPageUpdatedAt, setPageTagNames }
+  return { emptyTrash, notebooks, pages, trashPages, documents, setActiveDocument, referenceIndexRevision, syncState, syncError, syncProgress, syncIssues, syncNow, requestBoundarySync, reloadWorkspace: reload, loadDocument, saveDocument, saveDocumentSection, stageDocument, loadBacklinks, loadUnlinkedMentions, createPage, createNotebook, ensurePendingNotebook, createSection, renameNotebook, deleteNotebook, renameSection, deleteSection, duplicatePage, updatePage, movePageInTree, promotePageToNotebookRoot, reorderNotebookRoot, movePageToNotebookTop, loadTaskSteps, saveTaskSteps, importFiles, importTextFiles, exportWorkspace, loadAssets, saveAsset, openAsset, getAssetContent, searchWorkspace, searchWorkspaceHits, searchWorkspaceCandidates, moveToTrash, restorePage, purgePage, loadRevisions, createManualRevision, resetRevisionHistory, restoreRevision, loadReadingPosition, saveReadingPosition, getPageUpdatedAt, setPageTagNames }
 }
 
 

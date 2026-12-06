@@ -17,7 +17,7 @@ export function hasPrimaryKey(event: KeyEventLike, mac = isMacPlatform()): boole
   return mac ? event.metaKey : event.ctrlKey
 }
 
-export type ShellShortcutAction = 'create' | 'search' | 'fullTextSearch' | 'toggleSidebar' | 'toggleList' | 'settings'
+export type ShellShortcutAction = 'create' | 'createPending' | 'search' | 'fullTextSearch' | 'toggleSidebar' | 'toggleList' | 'settings'
 
 /** Which shell shortcut a key press is, if any. `inEditor`: the focus is in the document. */
 export function shellShortcutAction(
@@ -27,9 +27,10 @@ export function shellShortcutAction(
 ): ShellShortcutAction | undefined {
   const key = event.key.toLowerCase()
   if (mac) {
-    // ⌘N new, ⌘F list search (outside the editor), ⌘⇧F full-text search, ⌃⌘S sidebar, ⌃⌘L note list, ⌘, settings.
+    // ⌘N new, ⌘⇧N new note in 待处理, ⌘F list search (outside the editor), ⌘⇧F full-text search, ⌃⌘S sidebar, ⌃⌘L note list, ⌘, settings.
     if (!event.metaKey || event.altKey) return undefined
     if (key === 'n' && !event.shiftKey && !event.ctrlKey) return 'create'
+    if (key === 'n' && event.shiftKey && !event.ctrlKey) return 'createPending'
     if (key === 'f' && event.shiftKey && !event.ctrlKey) return 'fullTextSearch'
     if (key === 'f' && !event.shiftKey && !event.ctrlKey && !inEditor) return 'search'
     if (key === 's' && event.ctrlKey) return 'toggleSidebar'
@@ -41,6 +42,7 @@ export function shellShortcutAction(
   // Ctrl+Shift+S sidebar, Ctrl+Shift+L note list, Ctrl+, settings.
   if (!event.ctrlKey || event.altKey || event.metaKey) return undefined
   if (key === 'n' && !event.shiftKey) return 'create'
+  if (key === 'n' && event.shiftKey) return 'createPending'
   if (key === 'f' && event.shiftKey) return 'fullTextSearch'
   if (key === 'f' && !inEditor) return 'search'
   if (key === 's' && event.shiftKey) return 'toggleSidebar'
@@ -52,6 +54,7 @@ export function shellShortcutAction(
 const HINTS = {
   palette: ['⌘P', 'Ctrl+P'],
   newNote: ['⌘N', 'Ctrl+N'],
+  newPendingNote: ['⌘⇧N', 'Ctrl+Shift+N'],
   search: ['⌘F', 'Ctrl+F'],
   fullText: ['⌘⇧F', 'Ctrl+Shift+F'],
   sidebar: ['⌃⌘S', 'Ctrl+Shift+S'],

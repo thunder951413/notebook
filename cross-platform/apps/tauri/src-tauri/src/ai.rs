@@ -138,8 +138,7 @@ pub async fn complete(http: &reqwest::Client, secrets: &Secrets, request: ChatRe
         return Err("AI 上下文超过 320,000 字符限制".into());
     }
     let key = {
-        let secrets_key = key_name.clone();
-        let value = secrets.get(&secrets_key)?;
+        let value = tokio::task::block_in_place(|| secrets.get(&key_name))?;
         value.ok_or_else(|| "尚未在 Notebook 设置中保存 AI API Key".to_string())?
     };
     let mut base_text = base.as_str().to_string();

@@ -24,7 +24,12 @@ import { generateHTML, generateJSON } from '@tiptap/html'
 import DOMPurify from 'dompurify'
 // KaTeX ships every family in woff2/woff/ttf triplicates (~1.1 MB of fonts).
 // Chromium only ever requests woff2, so reference just those @font-face rules.
-import './katex.woff2.css'
+let katexStylesLoaded = false
+export function ensureKatexStyles() {
+  if (katexStylesLoaded) return
+  katexStylesLoaded = true
+  void import('./katex.woff2.css')
+}
 import { BlockAnchor, BlockGroup, NotebookEmbed, NotebookLink, NotebookMarkdownTable, NotebookMarkdownOrderedList, NotebookMarkdownTaskList, repairDocumentStructure, WikiLinkNode, type NotebookReferenceTarget } from '@notebook/sync-contract'
 import { openReferencedTarget, openWikiLink, resolveNotebookReference, resolveWikiLink, subscribeToReferenceRuntime, WIKI_LINK_LISTENER_KEY } from './referenceRuntime'
 import { findReferencedFragment, referenceDynamicLabel } from './referenceContent'
@@ -494,9 +499,15 @@ export function documentToMarkdown(document: Record<string, unknown>) {
   return getCanonicalMarkdownManager().serialize(repairDocumentStructure(document) as JSONContent)
 }
 
+let cachedStaticExtensions: ReturnType<typeof createContentExtensions> | undefined
+function getStaticContentExtensions() {
+  if (!cachedStaticExtensions) cachedStaticExtensions = createContentExtensions()
+  return cachedStaticExtensions
+}
+
 export function documentToHtml(document: Record<string, unknown>) {
   if (isLargeDocument(document)) return documentToHtml(markdownToDocument(document.markdown))
-  return generateHTML(document as JSONContent, createContentExtensions())
+  return generateHTML(document as JSONContent, getStaticContentExtensions())
 }
 
 /**
@@ -542,5 +553,5 @@ export function sanitizeSupportedHtml(html: string) {
 
 export function htmlToDocument(html: string) {
   const sanitized = sanitizeSupportedHtml(html)
-  return generateJSON(sanitized, createContentExtensions()) as Record<string, unknown>
+  return generateJSON(sanitized, getStaticContentExtensions()) as Record<string, unknown>
 }

@@ -4,10 +4,12 @@ import {
   ArrowCollapseAll16Regular,
   ArrowSync20Regular,
   CheckmarkCircle20Regular,
+  Compose16Regular,
   Delete20Regular,
   Dismiss12Regular,
   DocumentMultiple20Regular,
   Filter16Regular,
+  MailInbox20Regular,
   MyLocation16Regular,
   NumberSymbol16Regular,
   PanelLeft20Regular,
@@ -22,6 +24,7 @@ export type ListScope =
   | { kind: 'all' }
   | { kind: 'recent' }
   | { kind: 'favorites' }
+  | { kind: 'pending' }
   | { kind: 'tasks' }
   | { kind: 'trash' }
   | { kind: 'notebook'; id: string }
@@ -39,7 +42,7 @@ const SCOPE_KEY = 'notebook-list-scope-v1'
 export function readScope(): ListScope {
   try {
     const value = JSON.parse(globalThis.localStorage?.getItem(SCOPE_KEY) ?? 'null') as ListScope | null
-    if (value && ['all', 'recent', 'favorites', 'tasks', 'trash'].includes(value.kind)) return { kind: value.kind } as ListScope
+    if (value && ['all', 'recent', 'favorites', 'pending', 'tasks', 'trash'].includes(value.kind)) return { kind: value.kind } as ListScope
     if (value?.kind === 'notebook' && typeof value.id === 'string') return value
     if (value?.kind === 'tag' && typeof value.name === 'string') return value
   } catch { /* storage unavailable or corrupt */ }
@@ -71,7 +74,7 @@ function SidebarItem({ icon, label, count, badge, badgeTone = 'normal', selected
 export interface SidebarProps {
   scope: ListScope
   onScope: (scope: ListScope) => void
-  counts: { all: number; recent: number; favorites: number; tasks: number; taskBadge: number; taskOverdue: boolean; trash: number }
+  counts: { all: number; recent: number; favorites: number; pending: number; pendingBadge?: number; tasks: number; taskBadge: number; taskOverdue: boolean; trash: number }
   tags: Array<{ name: string; count: number }>
   notebooks: ReactNode
   syncStatus: ReactNode
@@ -79,6 +82,8 @@ export interface SidebarProps {
   onSettings: () => void
   onHide: () => void
   onNewNotebook: () => void
+  /** 新建笔记 without choosing a place: it goes to 待处理. */
+  onNewNote?: () => void
   onCollapseAll?: () => void
   canCollapseAll?: boolean
   onLocateActive?: () => void
@@ -94,7 +99,7 @@ export interface SidebarProps {
  * Source list in the frosted window material (Apple Notes / Mail): smart
  * collections, notebooks with their page trees, tags, and the sync state.
  */
-export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, settingsRef, onSettings, onHide, onNewNotebook, onCollapseAll, canCollapseAll = false, onLocateActive, canLocateActive = false, treeFilter = '', onTreeFilterChange, resizer, assistantOpen = false, onAssistant }: SidebarProps) {
+export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, settingsRef, onSettings, onHide, onNewNotebook, onNewNote, onCollapseAll, canCollapseAll = false, onLocateActive, canLocateActive = false, treeFilter = '', onTreeFilterChange, resizer, assistantOpen = false, onAssistant }: SidebarProps) {
   const [allTags, setAllTags] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const filterInputRef = useRef<HTMLInputElement>(null)
@@ -109,6 +114,7 @@ export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, s
         <SidebarItem icon={<DocumentMultiple20Regular />} label="全部笔记" count={counts.all} selected={!assistantOpen && scope.kind === 'all'} onClick={() => onScope({ kind: 'all' })} />
         <SidebarItem icon={<ArrowSync20Regular />} label="最近同步" count={counts.recent} selected={!assistantOpen && scope.kind === 'recent'} onClick={() => onScope({ kind: 'recent' })} />
         <SidebarItem icon={<Pin20Regular />} label="置顶" count={counts.favorites} selected={!assistantOpen && scope.kind === 'favorites'} onClick={() => onScope({ kind: 'favorites' })} />
+        <SidebarItem icon={<MailInbox20Regular />} label="待处理" count={counts.pending} badge={counts.pendingBadge} selected={!assistantOpen && scope.kind === 'pending'} onClick={() => onScope({ kind: 'pending' })} />
         <SidebarItem icon={<CheckmarkCircle20Regular />} label="待办" count={counts.tasks} badge={counts.taskBadge} badgeTone={counts.taskOverdue ? 'alert' : 'normal'} selected={!assistantOpen && scope.kind === 'tasks'} onClick={() => onScope({ kind: 'tasks' })} />
         <SidebarItem icon={<Delete20Regular />} label="回收站" count={counts.trash || undefined} selected={!assistantOpen && scope.kind === 'trash'} onClick={() => onScope({ kind: 'trash' })} />
         {onAssistant && <SidebarItem icon={<Sparkle20Regular />} label="AI 助手" selected={assistantOpen} onClick={onAssistant} />}
@@ -148,6 +154,7 @@ export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, s
               disabled={!canCollapseAll}
               onClick={onCollapseAll}
             ><ArrowCollapseAll16Regular /></button>}
+            {onNewNote && <button type="button" className="sidebar-group-action" aria-label="新建笔记" title={`新建笔记（${keyHint('newPendingNote')}）：先放到待处理，AI 自动归类`} onClick={onNewNote}><Compose16Regular /></button>}
             <button type="button" className="sidebar-group-action" aria-label="新建笔记本" title="新建笔记本" onClick={onNewNotebook}><Add16Regular /></button>
           </div>
         </div>
@@ -180,7 +187,7 @@ export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, s
           icon={<NumberSymbol16Regular />}
           label={tag.name}
           count={tag.count}
-          selected={scope.kind === 'tag' && scope.name === tag.name}
+          selected={!assistantOpen && scope.kind === 'tag' && scope.name === tag.name}
           onClick={() => onScope({ kind: 'tag', name: tag.name })}
         />)}
         {tags.length > 8 && <button type="button" className="sidebar-more" onClick={() => setAllTags((value) => !value)}>{allTags ? '收起' : `显示全部 ${tags.length} 个标签`}</button>}

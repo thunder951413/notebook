@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import type { NotebookSummary, PageSummary } from '../model'
 import type { ListScope } from '../shell/Sidebar'
 import { useDueBannerState } from '../shell/DueBanner'
+import { isPendingNotebook } from '../workspaceNavigation'
 import { buildSections, createdTime, isEmptyQuery, isOpenTodo, pageMatches, parseSearchQuery, rankSearchHits, recentlySynced, tagCounts, todoDigest, updatedTime, type ListOrder, type ListSection } from '../shell/browse'
 
 /**
@@ -42,6 +43,7 @@ export function useNoteListBrowse({ notebooks, accessiblePages, accessibleTrashP
       case 'tasks': return taskPages
       case 'trash': return accessibleTrashPages
       case 'notebook': return documentPages.filter((page) => notebookBySection.get(page.sectionId)?.id === listScope.id)
+      case 'pending': return documentPages.filter((page) => isPendingNotebook(notebookBySection.get(page.sectionId)?.id))
       case 'tag': return documentPages.filter((page) => page.tags.includes(listScope.name))
       default: return documentPages
     }
@@ -73,6 +75,7 @@ export function useNoteListBrowse({ notebooks, accessiblePages, accessibleTrashP
   const scopeTitle = listScope.kind === 'all' ? '全部笔记'
     : listScope.kind === 'recent' ? '最近同步'
     : listScope.kind === 'favorites' ? '置顶'
+    : listScope.kind === 'pending' ? '待处理'
     : listScope.kind === 'tasks' ? '待办'
     : listScope.kind === 'trash' ? '回收站'
     : listScope.kind === 'notebook' ? `${scopeNotebook?.emoji ? `${scopeNotebook.emoji} ` : ''}${scopeNotebook?.name ?? '笔记本'}`

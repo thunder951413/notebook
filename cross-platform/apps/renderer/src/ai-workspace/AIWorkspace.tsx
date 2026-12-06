@@ -21,7 +21,7 @@ import {
   type NotebookRetrievalChunk,
 } from '../ai/libraryRetrieval'
 import { documentToMarkdown } from '../editor/extensions'
-import { pageLocation } from '../automation/workspaceReview'
+import { applyProposalContainerChanges, buildAutomationWorkspaceReview, pageLocation } from '../automation/workspaceReview'
 import type { NotebookAgentProposalInput } from '../automation/automationBridge'
 
 type ReviewDecision = 'accepted' | 'rejected'
@@ -301,7 +301,8 @@ export function AIWorkspace({
   const applyAccepted = async () => {
     if (!proposal || proposal.status !== 'pending') return
     const accepted = proposal.changes.filter((change) => decisions[change.id] !== 'rejected').map((change) => change.id)
-    if (!accepted.length) {
+    const containerCount = proposal.containerChanges?.length ?? 0
+    if (!accepted.length && !containerCount) {
       setStatus('没有已接受的修改；可以放弃整批提案。')
       return
     }
@@ -311,7 +312,7 @@ export function AIWorkspace({
     setStatus(undefined)
     try {
       await onApplyProposal(proposal.id, accepted)
-      setStatus(`已应用 ${accepted.length} 项；${proposal.changes.length - accepted.length} 项已拒绝。修改已写入历史并进入正常同步队列。`)
+      setStatus(`已应用 ${accepted.length} 项页面变化${containerCount ? `与 ${containerCount} 项笔记本/目录调整` : ''}；${proposal.changes.length - accepted.length} 项已拒绝。修改已写入历史并进入正常同步队列。`)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '应用 AI 修改失败')
     } finally {
@@ -331,11 +332,20 @@ export function AIWorkspace({
     }
   }
 
-  const acceptedCount = proposal?.changes.filter((change) => decisions[change.id] !== 'rejected').length ?? 0
-  const pendingCount = pending.reduce((total, item) => total + item.changes.length, 0)
+  const containerCount = proposal?.containerChanges?.length ?? 0
+  const acceptedCount = (proposal?.changes.filter((change) => decisions[change.id] !== 'rejected').length ?? 0) + containerCount
+  const pendingCount = pending.reduce((total, item) => total + item.changes.length + (item.containerChanges?.length ?? 0), 0)
+  const afterNotebooks = useMemo(
+    () => proposal ? applyProposalContainerChanges(notebooks, proposal.containerChanges) : notebooks,
+    [notebooks, proposal],
+  )
+  const afterPages = useMemo(
+    () => proposal ? buildAutomationWorkspaceReview(pages, proposal).afterPages : pages,
+    [pages, proposal],
+  )
   const changeGroups = useMemo(
-    () => proposal ? groupProposalChanges(proposal.changes, pages, notebooks) : [],
-    [notebooks, pages, proposal],
+    () => proposal ? groupProposalChanges(proposal.changes, afterPages, afterNotebooks) : [],
+    [afterNotebooks, afterPages, proposal],
   )
   const selectedChangeIndex = proposal && selectedChange
     ? proposal.changes.findIndex((change) => change.id === selectedChange.id)
@@ -431,7 +441,7 @@ export function AIWorkspace({
                 onClick={() => selectChange(change.id)}
               >
                 <span className={`ai-change-kind ${changeKind(change).tone}`}>{changeKind(change).label}</span>
-                <span><strong>{change.after.title}</strong><small>{changeSummary(change, pages, notebooks)}</small></span>
+                <span><strong>{change.after.title}</strong><small>{changeSummary(change, pages, notebooks, afterPages, afterNotebooks)}</small></span>
                 <span className="ai-change-decision">{decisionLabel(proposal.status, decision)}</span>
               </button>
             })}
@@ -452,7 +462,7 @@ export function AIWorkspace({
           <header className="ai-diff-header">
             <div className="ai-diff-title">
               <span className={`ai-change-kind ${changeKind(selectedChange).tone}`}>{changeKind(selectedChange).label}</span>
-              <div><strong>{selectedChange.after.title}</strong><small>{changeSummary(selectedChange, pages, notebooks)}</small></div>
+              <div><strong>{selectedChange.after.title}</strong><small>{changeSummary(selectedChange, pages, notebooks, afterPages, afterNotebooks)}</small></div>
             </div>
             <div className="ai-diff-tools">
               <div className="ai-diff-view-toggle" role="group" aria-label="差异显示方式">
@@ -463,7 +473,7 @@ export function AIWorkspace({
               {selectedChange.type !== 'create-page' && <Button size="small" appearance="subtle" onClick={() => onOpenPage(selectedChange.after.pageId)}>打开原笔记</Button>}
             </div>
           </header>
-          <MetadataDiff change={selectedChange} pages={pages} notebooks={notebooks} />
+          <MetadataDiff change={selectedChange} pages={pages} notebooks={notebooks} afterPages={afterPages} afterNotebooks={afterNotebooks} />
           <MarkdownDiff change={selectedChange} view={diffView} />
           <footer className="ai-review-footer">
             <div>
@@ -643,11 +653,17 @@ function changeKind(change: AutomationProposalChange): { label: string; tone: st
   return { label: content ? 'M' : '·', tone: 'modified' }
 }
 
-export function changeSummary(change: AutomationProposalChange, pages: PageSummary[], notebooks: NotebookSummary[]) {
+export function changeSummary(
+  change: AutomationProposalChange,
+  pages: PageSummary[],
+  notebooks: NotebookSummary[],
+  afterPages = pages,
+  afterNotebooks = notebooks,
+) {
   if (change.type === 'delete-page') return '将移到回收站'
-  if (change.type === 'create-page') return locationForState(change.after, pages, notebooks)
+  if (change.type === 'create-page') return locationForState(change.after, afterPages, afterNotebooks)
   const before = change.before ? locationForState(change.before, pages, notebooks) : '不存在'
-  const after = locationForState(change.after, pages, notebooks)
+  const after = locationForState(change.after, afterPages, afterNotebooks)
   if (before !== after) return `${before} → ${after}`
   if (change.before?.title !== change.after.title) return `${change.before?.title} → ${change.after.title}`
   if (change.before?.sortOrder !== change.after.sortOrder) {
@@ -764,9 +780,21 @@ export function summarizeProposalChanges(changes: AutomationProposalChange[]) {
   return summary
 }
 
-function MetadataDiff({ change, pages, notebooks }: { change: AutomationProposalChange; pages: PageSummary[]; notebooks: NotebookSummary[] }) {
+function MetadataDiff({
+  change,
+  pages,
+  notebooks,
+  afterPages = pages,
+  afterNotebooks = notebooks,
+}: {
+  change: AutomationProposalChange
+  pages: PageSummary[]
+  notebooks: NotebookSummary[]
+  afterPages?: PageSummary[]
+  afterNotebooks?: NotebookSummary[]
+}) {
   const beforeLocation = change.before ? locationForState(change.before, pages, notebooks) : '不存在'
-  const afterLocation = change.type === 'delete-page' ? '回收站' : locationForState(change.after, pages, notebooks)
+  const afterLocation = change.type === 'delete-page' ? '回收站' : locationForState(change.after, afterPages, afterNotebooks)
   const rows = [
     change.before?.title !== change.after.title && ['标题', change.before?.title ?? '不存在', change.after.title],
     (change.before?.sectionId !== change.after.sectionId || change.before?.parentPageId !== change.after.parentPageId || change.type === 'delete-page') && ['位置', beforeLocation, afterLocation],

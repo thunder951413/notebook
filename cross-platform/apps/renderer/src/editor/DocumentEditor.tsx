@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import Placeholder from '@tiptap/extension-placeholder'
-import Collaboration from '@tiptap/extension-collaboration'
-import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import type CollaborationType from '@tiptap/extension-collaboration'
+import type CollaborationCaretType from '@tiptap/extension-collaboration-caret'
 import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import type { Asset } from '@notebook/domain'
 import { useCollaborativeDocument } from '../collaboration/useCollaborativeDocument'
-import { createContentExtensions, sanitizeSupportedHtml, type AssetLoader } from './extensions'
+import { createContentExtensions, ensureKatexStyles, sanitizeSupportedHtml, type AssetLoader } from './extensions'
 import { registerFlushHandler } from '../data/flushCoordinator'
 import { createTrailingDebounce, type TrailingDebounce } from './saveScheduler'
 import { INSERT_REFERENCE_EVENT, openReferencePicker, type InsertReferenceDetail } from './referenceCommands'
@@ -184,20 +184,45 @@ const VimBlockCursor = Extension.create({
   },
 })
 
-export function DocumentEditor({ workspaceId, pageId, pageTitle, content = initialContent, onChange, onDraft, forceRestore, loadAsset, saveAsset, vimEnabled = false, onVimCommandModeChange, viewportPosition, onViewportChange, trackOutline = true, header }: DocumentEditorProps) {
-  const session = useCollaborativeDocument(workspaceId, pageId)
-  if (!session || session.status === 'loading') return <>{header}<div className="editor-loading">正在载入离线副本…</div></>
-  return <ReadyDocumentEditor session={session} pageId={pageId} pageTitle={pageTitle} content={content} onChange={onChange} onDraft={onDraft} forceRestore={forceRestore} loadAsset={loadAsset} saveAsset={saveAsset} vimEnabled={vimEnabled} onVimCommandModeChange={onVimCommandModeChange} viewportPosition={viewportPosition} onViewportChange={onViewportChange} trackOutline={trackOutline} header={header} />
+type CollabExtensions = { Collaboration: typeof CollaborationType; CollaborationCaret: typeof CollaborationCaretType }
+let loadedCollabExtensions: CollabExtensions | undefined
+let collabExtensionsPromise: Promise<CollabExtensions> | undefined
+
+function loadCollabExtensions(): Promise<CollabExtensions> {
+  if (loadedCollabExtensions) return Promise.resolve(loadedCollabExtensions)
+  collabExtensionsPromise ??= Promise.all([
+    import('@tiptap/extension-collaboration'),
+    import('@tiptap/extension-collaboration-caret'),
+  ]).then(([collab, caret]) => {
+    loadedCollabExtensions = { Collaboration: collab.default, CollaborationCaret: caret.default }
+    return loadedCollabExtensions
+  })
+  return collabExtensionsPromise
 }
 
-function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, onDraft, forceRestore, loadAsset, saveAsset, vimEnabled = false, onVimCommandModeChange, viewportPosition, onViewportChange, trackOutline = true, header }: Pick<DocumentEditorProps, 'pageId' | 'pageTitle' | 'content' | 'onChange' | 'onDraft' | 'forceRestore' | 'loadAsset' | 'saveAsset' | 'vimEnabled' | 'onVimCommandModeChange' | 'viewportPosition' | 'onViewportChange' | 'trackOutline' | 'header'> & { session: NonNullable<ReturnType<typeof useCollaborativeDocument>> }) {
+export function DocumentEditor({ workspaceId, pageId, pageTitle, content = initialContent, onChange, onDraft, forceRestore, loadAsset, saveAsset, vimEnabled = false, onVimCommandModeChange, viewportPosition, onViewportChange, trackOutline = true, header }: DocumentEditorProps) {
+  const session = useCollaborativeDocument(workspaceId, pageId)
+  const needsCollab = Boolean(session?.provider)
+  const [collabExt, setCollabExt] = useState<CollabExtensions | undefined>(() => (needsCollab ? loadedCollabExtensions : undefined))
+  useEffect(() => {
+    if (!needsCollab || collabExt) return
+    let active = true
+    void loadCollabExtensions().then((ext) => { if (active) setCollabExt(ext) })
+    return () => { active = false }
+  }, [needsCollab, collabExt])
+  if (!session || session.status === 'loading' || (needsCollab && !collabExt)) return <>{header}<div className="editor-loading">正在载入离线副本…</div></>
+  return <ReadyDocumentEditor session={session} collabExt={collabExt} pageId={pageId} pageTitle={pageTitle} content={content} onChange={onChange} onDraft={onDraft} forceRestore={forceRestore} loadAsset={loadAsset} saveAsset={saveAsset} vimEnabled={vimEnabled} onVimCommandModeChange={onVimCommandModeChange} viewportPosition={viewportPosition} onViewportChange={onViewportChange} trackOutline={trackOutline} header={header} />
+}
+
+function ReadyDocumentEditor({ session, collabExt, pageId, pageTitle, content, onChange, onDraft, forceRestore, loadAsset, saveAsset, vimEnabled = false, onVimCommandModeChange, viewportPosition, onViewportChange, trackOutline = true, header }: Pick<DocumentEditorProps, 'pageId' | 'pageTitle' | 'content' | 'onChange' | 'onDraft' | 'forceRestore' | 'loadAsset' | 'saveAsset' | 'vimEnabled' | 'onVimCommandModeChange' | 'viewportPosition' | 'onViewportChange' | 'trackOutline' | 'header'> & { session: NonNullable<ReturnType<typeof useCollaborativeDocument>>; collabExt?: CollabExtensions }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const restoreTimers = useRef<number[]>([])
   const restoredViewportPage = useRef<string | undefined>(undefined)
   const restoringViewport = useRef(false)
   const userMovedViewport = useRef(false)
   const viewportInteractionVersion = useRef(0)
-  const latestJson = useRef<Record<string, unknown> | undefined>(undefined)
+  const latestDoc = useRef<{ toJSON(): Record<string, unknown> } | undefined>(undefined)
+  const dirtyRef = useRef(false)
   // Signature of the JSON last known to be accepted by storage (or delivered
   // from it). Compared lazily so typing never serializes the whole document.
   const lastCommittedSignature = useRef<string | undefined>(undefined)
@@ -232,16 +257,24 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
   const commitNow = async () => {
     commitScheduler.current?.cancel()
     draftScheduler.current?.cancel()
-    const json = latestJson.current
-    if (!json) return
+    if (!dirtyRef.current) return
+    const doc = latestDoc.current
+    if (!doc) return
+    const json = doc.toJSON()
     const signature = JSON.stringify(json)
+    if (signature === lastCommittedSignature.current) {
+      dirtyRef.current = false
+      return
+    }
+    dirtyRef.current = false
     await onChangeRef.current?.(json)
     lastCommittedSignature.current = signature
   }
   if (!draftScheduler.current) {
     draftScheduler.current = createTrailingDebounce(DRAFT_DEBOUNCE_MS, () => {
-      const json = latestJson.current
-      if (json) void Promise.resolve(onDraftRef.current?.(json)).catch(reportDraftFailure)
+      if (!dirtyRef.current) return
+      const doc = latestDoc.current
+      if (doc) void Promise.resolve(onDraftRef.current?.(doc.toJSON())).catch(reportDraftFailure)
     })
   }
   if (!commitScheduler.current) {
@@ -269,8 +302,8 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
       VimBlockCursor,
       SearchHighlight,
       Placeholder.configure({ placeholder: '开始记录，或输入 / 插入内容…' }),
-      ...(collaborative ? [Collaboration.configure({ document: session.document })] : []),
-      ...(session.provider ? [CollaborationCaret.configure({
+      ...(collaborative && collabExt && session.document ? [collabExt.Collaboration.configure({ document: session.document })] : []),
+      ...(session.provider && collabExt ? [collabExt.CollaborationCaret.configure({
         provider: session.provider,
         user: { name: '本机用户', color: '#7c3aed' },
       })] : []),
@@ -278,6 +311,13 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
     content: collaborative ? undefined : content,
     onCreate: ({ editor: currentEditor }) => {
       setLargeDocument(isLargeEditorDocument(currentEditor))
+      currentEditor.state.doc.descendants((node) => {
+        if (node.type.name === 'inlineMath' || node.type.name === 'blockMath') {
+          ensureKatexStyles()
+          return false
+        }
+        return true
+      })
     },
     onSelectionUpdate: ({ editor: currentEditor }) => { updateWikiSuggest(currentEditor) },
     onUpdate: ({ editor: currentEditor }) => {
@@ -285,9 +325,11 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
         const next = isLargeEditorDocument(currentEditor)
         return current === next ? current : next
       })
-      // Typing stays O(1) per transaction here: no full-document serialization
-      // until the draft/save debounces actually fire.
-      latestJson.current = currentEditor.getJSON()
+      if (currentEditor.isActive('inlineMath') || currentEditor.isActive('blockMath')) ensureKatexStyles()
+      // Typing stays O(1) per transaction here: store only the immutable
+      // ProseMirror doc reference and serialize lazily when debounces fire.
+      latestDoc.current = currentEditor.state.doc
+      dirtyRef.current = true
       draftScheduler.current?.call()
       commitScheduler.current?.call()
       updateWikiSuggest(currentEditor)
@@ -333,10 +375,10 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
         if (!readNativeImage || !saveAsset) return false
         const position = view.state.selection.from
         void readNativeImage().then((value) => {
-          if (!value) return
+          if (!value || view.isDestroyed) return
           const bytes = Uint8Array.from(atob(value.dataBase64), (character) => character.charCodeAt(0))
           return saveImageFilesAtPosition(view, [new File([bytes], value.name, { type: value.mimeType })], pageId, saveAsset, position)
-        })
+        }).catch(() => undefined)
         return false
       },
       handleDrop: (view, event) => {
@@ -459,7 +501,7 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
   useEffect(() => {
     // Wait for authentication and the initial remote document before seeding.
     // Viewers must never inject a stale offline copy into the shared Y.Doc.
-    if (!editor || !collaborative || session.readOnly || !session.synced || !content) return
+    if (!editor || !collaborative || !session.document || session.readOnly || !session.synced || !content) return
     if (forceRestore || session.document.getXmlFragment('default').length === 0) {
       editor.commands.setContent(content, { emitUpdate: false })
       setLargeDocument(isLargeEditorDocument(editor))
@@ -507,7 +549,8 @@ function ReadyDocumentEditor({ session, pageId, pageTitle, content, onChange, on
         body.scrollTop = Math.min(previousScrollTop, Math.max(0, body.scrollHeight - body.clientHeight))
       })
     }
-    latestJson.current = editor.getJSON()
+    latestDoc.current = editor.state.doc
+    dirtyRef.current = false
     lastCommittedSignature.current = contentSignature
     lastAppliedContent.current = content
     setLargeDocument(isLargeEditorDocument(editor))
@@ -843,11 +886,15 @@ function isLargeEditorDocument(editor: Editor) {
   return editor.state.doc.childCount > 120 || editor.state.doc.content.size > 250_000
 }
 
+const graphemeSegmenter = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : undefined
+
 function nextGraphemePosition(state: EditorState, position: number, blockEnd: number) {
   const remaining = state.doc.textBetween(position, Math.min(blockEnd, position + 32), '', '')
   if (!remaining) return Math.min(blockEnd, position + 1)
-  if (typeof Intl.Segmenter === 'function') {
-    const first = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(remaining)[Symbol.iterator]().next().value
+  if (graphemeSegmenter) {
+    const first = graphemeSegmenter.segment(remaining)[Symbol.iterator]().next().value
     return Math.min(blockEnd, position + Math.max(1, first?.segment.length ?? 1))
   }
   return Math.min(blockEnd, position + Math.max(1, Array.from(remaining)[0]?.length ?? 1))

@@ -117,6 +117,9 @@ function IndexedReader({ content, index, onSaveSection, ...props }: Props & { in
   }
   const reportHeadingRef = useRef(reportCurrentHeading)
   reportHeadingRef.current = reportCurrentHeading
+  const scrollFrame = useRef<number | undefined>(undefined)
+  const scrollTrailing = useRef(false)
+  useEffect(() => () => { if (scrollFrame.current !== undefined) window.cancelAnimationFrame(scrollFrame.current) }, [])
   useEffect(() => { if (!editing) reportHeadingRef.current() }, [index, editing, props.pageId])
 
   useEffect(() => {
@@ -237,11 +240,26 @@ function IndexedReader({ content, index, onSaveSection, ...props }: Props & { in
     </div>}
     <div className="large-note-scroll" ref={scroller} style={editing ? { display: 'none' } : undefined}
       onWheel={() => { userMoved.current = true }} onPointerDown={() => { userMoved.current = true }}
-      onScroll={(event) => {
+      onScroll={() => {
         if (editing) return
-        const root = event.currentTarget
-        positionCallback.current?.({ scrollTop: root.scrollTop, fraction: root.scrollTop / Math.max(1, root.scrollHeight - root.clientHeight), anchor: anchorAtProbe(index, boxOf(false)) })
-        reportCurrentHeading()
+        const flushScroll = () => {
+          const root = scroller.current
+          if (!root || editing) return
+          positionCallback.current?.({ scrollTop: root.scrollTop, fraction: root.scrollTop / Math.max(1, root.scrollHeight - root.clientHeight), anchor: anchorAtProbe(index, boxOf(false)) })
+          reportHeadingRef.current()
+        }
+        if (scrollFrame.current !== undefined) {
+          scrollTrailing.current = true
+          return
+        }
+        flushScroll()
+        scrollFrame.current = window.requestAnimationFrame(() => {
+          scrollFrame.current = undefined
+          if (scrollTrailing.current) {
+            scrollTrailing.current = false
+            flushScroll()
+          }
+        })
       }}>
       {props.header}
       {index.chunks.map((chunk, number) => <div key={number} data-chunk={number} className="large-note-chunk"

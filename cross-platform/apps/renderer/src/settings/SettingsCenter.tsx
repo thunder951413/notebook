@@ -35,6 +35,7 @@ interface SettingsCenterProps {
   syncError?: string
   syncProgress?: string
   currentPageTitle: string
+  currentNotebookName?: string
   transferMessage?: string
   dataRoot?: { path: string; source: 'default' | 'environment' | 'command-line' | 'saved' }
   desktop: boolean
@@ -54,6 +55,9 @@ interface SettingsCenterProps {
   onSyncNow: (mode?: LegacySyncMode) => Promise<boolean>
   onImport: () => void
   onExportPage: (format: 'md' | 'html') => void
+  onExportPageArchive?: () => void
+  onExportNotebookMarkdown?: () => void
+  onExportAllMarkdown?: () => void
   onPrint: () => void
   onExportWorkspace: () => void
   onExportEncrypted: () => void
@@ -134,7 +138,7 @@ function trapDialogKey(event: KeyboardEvent, container: HTMLElement, onClose: ()
   }
 }
 
-export function SettingsCenter({ initialPage = 'general', theme, themePreference, accentColor, editorFont = 'sans', syncState, syncError, syncProgress, currentPageTitle, transferMessage, dataRoot, desktop, aiService, collaborationService, privacyAvailable, privacyConfigured, privacyUnlocked, automationProposals, automationNotebooks, automationPages, onClose, onThemePreferenceChange, onAccentColorChange, onEditorFontChange, onSyncNow, onImport, onExportPage, onPrint, onExportWorkspace, onExportEncrypted, onResetHistory, onChooseDataRoot, onPrivacyAction, onMigrateFromSsh, onApplyAutomationProposal, onRejectAutomationProposal, syncRepair }: SettingsCenterProps) {
+export function SettingsCenter({ initialPage = 'general', theme, themePreference, accentColor, editorFont = 'sans', syncState, syncError, syncProgress, currentPageTitle, currentNotebookName, transferMessage, dataRoot, desktop, aiService, collaborationService, privacyAvailable, privacyConfigured, privacyUnlocked, automationProposals, automationNotebooks, automationPages, onClose, onThemePreferenceChange, onAccentColorChange, onEditorFontChange, onSyncNow, onImport, onExportPage, onExportPageArchive, onExportNotebookMarkdown, onExportAllMarkdown, onPrint, onExportWorkspace, onExportEncrypted, onResetHistory, onChooseDataRoot, onPrivacyAction, onMigrateFromSsh, onApplyAutomationProposal, onRejectAutomationProposal, syncRepair }: SettingsCenterProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const qrDialogRef = useRef<HTMLElement>(null)
@@ -536,15 +540,24 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
 
   /** Encode the current WebDAV configuration into a QR code for Android to scan. */
   const showWebdavQr = async () => {
-    const appPassword = webdavAppPassword || await getWebdavAppPassword() || ''
-    const syncPassword = webdavSyncPassword || ((await getWebdavSyncPassword()) ?? '')
+    setSyncMessage(undefined)
+    setSyncMessageIsError(false)
     try {
+      const appPassword = (webdavAppPassword || await getWebdavAppPassword() || '').trim()
+      const syncPassword = (webdavSyncPassword || ((await getWebdavSyncPassword()) ?? '')).trim()
       const payload = serializeWebdavQrPayload(webdavSettings, appPassword, syncPassword)
-      setWebdavQrDataUrl(await QRCode.toDataURL(payload, { width: 300, margin: 1 }))
+      const saved = await saveWebdavSettings(webdavSettings, webdavAppPassword || undefined, webdavSyncPassword || undefined)
+      setWebdavSettings(saved)
+      if (webdavAppPassword) { setStoredWebdavAppPassword(true); setWebdavAppPassword('') }
+      if (webdavSyncPassword) setStoredWebdavSyncPassword(true)
+      setWebdavQrDataUrl(await QRCode.toDataURL(payload, { width: 280, margin: 2 }))
       setWebdavQrError(undefined)
       setWebdavQrOpen(true)
     } catch (error) {
-      setWebdavQrError(error instanceof Error ? error.message : '无法生成配置二维码')
+      const message = error instanceof Error ? error.message : '无法生成配置二维码'
+      setWebdavQrError(message)
+      setSyncMessage(message)
+      setSyncMessageIsError(true)
     }
   }
 
@@ -696,18 +709,29 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
             </SettingsSection>}
           </>}
           {page === 'data' && <>
-            <SettingsSection title="导入" description="支持旧版导出包、加密备份、Markdown、HTML 和文本文件。">
+            <SettingsSection title="导入" description="支持旧版导出包、加密备份、Markdown（含 .zip 压缩包）、HTML 和文本文件。">
               <div className="settings-action-grid"><Button appearance="primary" onClick={onImport}>选择文件并导入</Button></div>
             </SettingsSection>
-            <SettingsSection title="完整备份" description="导出全部笔记本、页面、附件和版本。">
-              <div className="settings-action-grid"><Button onClick={onExportWorkspace}>导出完整备份</Button><Button onClick={onExportEncrypted}>导出加密备份</Button></div>
+            <SettingsSection title="导出 Markdown" description="按笔记本与多级目录层级导出通用 .md 文件及图片附件（assets/），可直接用于 Obsidian、Typora、VS Code 或 Git 仓库。">
+              <div className="settings-action-grid">
+                {onExportAllMarkdown && <Button appearance="primary" onClick={onExportAllMarkdown}>导出全部笔记 (.zip)</Button>}
+                {currentNotebookName && onExportNotebookMarkdown && <Button onClick={onExportNotebookMarkdown}>导出笔记本“{currentNotebookName}” (.zip)</Button>}
+              </div>
+            </SettingsSection>
+            <SettingsSection title="当前页面" description={currentPageTitle}>
+              <div className="settings-action-grid">
+                <Button onClick={() => onExportPage('md')}>导出 Markdown (.md)</Button>
+                {onExportPageArchive && <Button onClick={onExportPageArchive}>导出含子页与附件 (.zip)</Button>}
+                <Button onClick={() => onExportPage('html')}>导出 HTML (.html)</Button>
+                <Button onClick={onPrint}>打印 / 导出 PDF</Button>
+              </div>
+            </SettingsSection>
+            <SettingsSection title="完整备份" description="导出全部笔记本、页面、附件和版本历史，用于跨设备完整迁移或恢复。">
+              <div className="settings-action-grid"><Button onClick={onExportWorkspace}>导出完整备份 (.zip)</Button><Button onClick={onExportEncrypted}>导出加密备份 (.nbx)</Button></div>
             </SettingsSection>
             <SettingsSection title="版本历史" description="永久移除旧版本，只把每篇笔记的当前正文保留为新的初始版本。">
               <div className="settings-action-grid"><Button appearance="secondary" disabled={savingSync || syncState === 'syncing'} onClick={() => void resetHistory()}>删除旧历史并重建基线</Button></div>
               <Text size={200}>此操作不会删除当前正文、图片或附件；完成后会通过 WebDAV 发布新的同步基线。</Text>
-            </SettingsSection>
-            <SettingsSection title="当前页面" description={currentPageTitle}>
-              <div className="settings-action-grid"><Button onClick={() => onExportPage('md')}>导出 Markdown</Button><Button onClick={() => onExportPage('html')}>导出 HTML</Button><Button onClick={onPrint}>打印 / 导出 PDF</Button></div>
             </SettingsSection>
             <SettingsSection title="数据目录" description={desktop ? '桌面版数据目录用于保存本机数据库和附件。' : '浏览器数据由当前浏览器配置管理。'}>
               <div className="settings-path">{dataRoot?.path ?? (desktop ? '正在读取…' : '浏览器 IndexedDB（由浏览器管理）')}</div>
@@ -853,6 +877,7 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
                     <Button appearance="primary" disabled={automationBusy} onClick={() => void reviewAutomationProposal(proposal, 'apply')}>应用全部修改</Button>
                     <Button disabled={automationBusy} onClick={() => void reviewAutomationProposal(proposal, 'reject')}>拒绝提案</Button>
                   </div>}
+                  {proposal.status === 'pending' && automationMessage && <div className="sync-settings-result" role="status">{automationMessage}</div>}
                 </details>)}
               </div>
             </SettingsSection>
@@ -871,11 +896,17 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
     </section>
     {webdavQrOpen && <div className="settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setWebdavQrOpen(false) }}>
       <section ref={qrDialogRef} className="settings-dialog webdav-qr-dialog" role="dialog" aria-modal="true" aria-label="坚果云配置二维码">
-        <div><h2>坚果云配置二维码</h2><Button ref={qrCloseButtonRef} appearance="subtle" onClick={() => setWebdavQrOpen(false)}>关闭</Button></div>
+        <div className="webdav-qr-header"><h2>坚果云配置二维码</h2><Button ref={qrCloseButtonRef} appearance="subtle" onClick={() => setWebdavQrOpen(false)}>关闭</Button></div>
         {webdavQrDataUrl
-          ? <img src={webdavQrDataUrl} alt="坚果云 WebDAV 配置二维码" style={{ width: 300, height: 300 }} />
+          ? <div className="webdav-qr-frame"><img src={webdavQrDataUrl} alt="坚果云 WebDAV 配置二维码" style={{ width: 260, height: 260 }} /></div>
           : <div className="sync-settings-result error">{webdavQrError ?? '正在生成…'}</div>}
-        <p className="settings-note">使用 Android 端「设置与同步」中的扫描按钮扫码，即可自动填入服务器地址、用户名、应用密码与远端目录并开始同步。</p>
+        <dl className="webdav-qr-summary">
+          <dt>服务器地址</dt><dd>{webdavSettings.baseUrl.trim()}</dd>
+          <dt>用户名</dt><dd>{webdavSettings.username.trim()}</dd>
+          <dt>远端目录</dt><dd>{webdavSettings.remotePath.trim()}</dd>
+          <dt>隐私同步密钥</dt><dd>{webdavSyncPassword.trim() || storedWebdavSyncPassword ? '已包含' : '未配置'}</dd>
+        </dl>
+        <p className="settings-note">使用移动端「设置 → 同步 → 扫码配置同步」或「设置与同步」中的扫描按钮扫码，即可自动填入服务器地址、用户名、应用密码、远端目录与隐私同步密钥并开始同步。</p>
         <p className="settings-note error">⚠ 二维码包含 WebDAV 应用密码，扫描后请在坚果云安全选项重新生成应用密码，并清除本端已保存的应用密码；不要截图或转发二维码。</p>
       </section>
     </div>}
@@ -923,7 +954,10 @@ function diagnosticActionLabel(category: string, action: string) {
     'settings.automatic-sync': '自动同步设置',
     'data.import': '导入数据',
     'data.export': '导出备份',
+    'data.save-export': '保存备份文件',
     'data.encrypted-export': '导出加密备份',
+    'data.export-markdown-page': '导出单篇 Markdown',
+    'data.export-markdown-archive': '导出 Markdown 压缩包',
     'page.create': '新建页面',
     'page.autosave': '页面自动保存',
     'page.trash': '页面移到回收站',
