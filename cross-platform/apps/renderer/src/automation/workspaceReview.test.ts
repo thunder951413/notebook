@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { AutomationProposal } from '@notebook/domain'
 import type { NotebookSummary, PageSummary } from '../model'
-import { buildAutomationWorkspaceReview, pageLocation } from './workspaceReview'
+import { applyProposalContainerChanges, buildAutomationWorkspaceReview, pageLocation } from './workspaceReview'
 
 const pages: PageSummary[] = [
   { id: 'root', sectionId: 'section-a', title: '旧标题', preview: '', updatedLabel: '', tags: [], sortOrder: 1 },
@@ -66,4 +66,19 @@ test('removes recoverably deleted pages from the proposed tree', () => {
   expect(review.beforePages.some((page) => page.id === 'child')).toBe(true)
   expect(review.afterPages.some((page) => page.id === 'child')).toBe(false)
   expect(review.summary).toMatchObject({ affected: 1, deleted: 1 })
+})
+
+test('projects proposed notebook and section reorganizations onto the review tree', () => {
+  const notebooks: NotebookSummary[] = [
+    { id: 'book-a', name: '旧笔记本', emoji: '📒', sections: [{ id: 'section-a', name: '杂项', color: '', pageCount: 2 }] },
+  ]
+  const projected = applyProposalContainerChanges(notebooks, [
+    { id: 'c1', type: 'create-notebook', after: { notebookId: 'book-work', name: '工作与研发', emoji: '💼', sortOrder: 0, updatedAt: 'after' } },
+    { id: 'c2', type: 'create-section', after: { sectionId: 'section-work', notebookId: 'book-work', name: '三星 T6D', sortOrder: 0, updatedAt: 'after' } },
+    { id: 'c3', type: 'delete-section', before: { sectionId: 'section-a', notebookId: 'book-a', name: '杂项', sortOrder: 0, updatedAt: 'before' }, after: { sectionId: 'section-a', notebookId: 'book-a', name: '杂项', sortOrder: 0, fallbackSectionId: 'section-work', deletedAt: 'after', updatedAt: 'after' } },
+    { id: 'c4', type: 'delete-notebook', before: { notebookId: 'book-a', name: '旧笔记本', emoji: '📒', sortOrder: 0, updatedAt: 'before' }, after: { notebookId: 'book-a', name: '旧笔记本', emoji: '📒', sortOrder: 0, deletedAt: 'after', updatedAt: 'after' } },
+  ])
+  expect(projected).toEqual([
+    { id: 'book-work', name: '工作与研发', emoji: '💼', locked: undefined, sections: [{ id: 'section-work', name: '三星 T6D', color: '#7c3aed', pageCount: 0 }] },
+  ])
 })

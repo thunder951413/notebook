@@ -110,9 +110,13 @@ pub fn new_token() -> String {
 }
 
 /// Ports below 1024 or invalid values fall back to the default; 0 (any free
-/// port) is accepted for tests.
+/// port) is accepted only in unit tests.
 pub fn valid_port(value: i64) -> u16 {
-    if value == 0 || (1024..=65_535).contains(&value) { value as u16 } else { DEFAULT_PORT }
+    #[cfg(test)]
+    if value == 0 {
+        return 0;
+    }
+    if (1024..=65_535).contains(&value) { value as u16 } else { DEFAULT_PORT }
 }
 
 fn constant_time_equal(left: &str, right: &str) -> bool {
@@ -132,11 +136,18 @@ pub fn route(method: &str, raw_url: &str) -> Option<(&'static str, Value)> {
     match (method, path) {
         ("GET", "/v1/guide") => Some(("guide", json!({}))),
         ("GET", "/v1/openapi.json") => Some(("openapi", json!({}))),
+        ("GET", "/v1/notebooks") => Some(("list-notebooks", json!({}))),
         ("GET", "/v1/pages") => {
             let limit = query("limit").and_then(|value| value.parse::<f64>().ok()).unwrap_or(100.0);
             let mut payload = json!({ "query": query("query").unwrap_or_default(), "limit": limit });
             if let Some(cursor) = query("cursor") {
                 payload["cursor"] = Value::String(cursor);
+            }
+            if let Some(section_id) = query("sectionId") {
+                payload["sectionId"] = Value::String(section_id);
+            }
+            if let Some(kind) = query("kind") {
+                payload["kind"] = Value::String(kind);
             }
             Some(("list-pages", payload))
         }

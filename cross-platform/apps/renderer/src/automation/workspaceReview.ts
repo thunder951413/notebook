@@ -1,4 +1,4 @@
-import type { AutomationProposal, AutomationProposalPageState } from '@notebook/domain'
+import type { AutomationProposal, AutomationProposalContainerChange, AutomationProposalPageState } from '@notebook/domain'
 import type { NotebookSummary, PageSummary } from '../model'
 
 export interface AutomationReviewSummary {
@@ -75,6 +75,70 @@ export function buildAutomationWorkspaceReview(pages: PageSummary[], proposal: A
   }
 
   return { beforePages: [...before.values()], afterPages: [...after.values()], affectedPageIds, summary }
+}
+
+export function applyProposalContainerChanges(
+  notebooks: NotebookSummary[],
+  containerChanges: AutomationProposalContainerChange[] | undefined,
+): NotebookSummary[] {
+  if (!containerChanges?.length) return notebooks
+  const notebookMap = new Map<string, { id: string; name: string; emoji: string; locked?: boolean; sortOrder: number }>(
+    notebooks.map((notebook, index) => [notebook.id, { id: notebook.id, name: notebook.name, emoji: notebook.emoji, locked: notebook.locked, sortOrder: index }]),
+  )
+  const sectionMap = new Map<string, { id: string; notebookId: string; name: string; color: string; pageCount: number; sortOrder: number }>()
+  for (const notebook of notebooks) {
+    for (const [index, section] of notebook.sections.entries()) {
+      sectionMap.set(section.id, { ...section, notebookId: notebook.id, sortOrder: index })
+    }
+  }
+  for (const change of containerChanges) {
+    if (change.type === 'create-notebook' || change.type === 'update-notebook') {
+      const existing = notebookMap.get(change.after.notebookId)
+      notebookMap.set(change.after.notebookId, {
+        id: change.after.notebookId,
+        name: change.after.name,
+        emoji: change.after.emoji ?? existing?.emoji ?? '📒',
+        locked: existing?.locked,
+        sortOrder: change.after.sortOrder,
+      })
+    } else if (change.type === 'delete-notebook') {
+      notebookMap.delete(change.after.notebookId)
+    } else if (change.type === 'create-section' || change.type === 'update-section') {
+      const existing = sectionMap.get(change.after.sectionId)
+      sectionMap.set(change.after.sectionId, {
+        id: change.after.sectionId,
+        notebookId: change.after.notebookId,
+        name: change.after.name,
+        color: change.after.color ?? existing?.color ?? '#7c3aed',
+        pageCount: existing?.pageCount ?? 0,
+        sortOrder: change.after.sortOrder,
+      })
+    } else if (change.type === 'delete-section') {
+      sectionMap.delete(change.after.sectionId)
+    }
+  }
+  const sortedSections = [...sectionMap.values()].sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
+  return [...notebookMap.values()]
+    .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
+    .map((notebook) => ({
+      id: notebook.id,
+      name: notebook.name,
+      emoji: notebook.emoji,
+      locked: notebook.locked,
+      sections: sortedSections
+        .filter((section) => section.notebookId === notebook.id)
+        .map(({ id, name, color, pageCount }) => ({ id, name, color, pageCount })),
+    }))
+}
+
+export function describeContainerChange(change: AutomationProposalContainerChange, notebooks: NotebookSummary[]) {
+  const notebookName = (id: string) => notebooks.find((item) => item.id === id)?.name ?? id
+  if (change.type === 'create-notebook') return `新建笔记本：${change.after.emoji ?? '📒'} ${change.after.name}`
+  if (change.type === 'update-notebook') return `调整笔记本：${change.before?.name ?? change.after.name} → ${change.after.emoji ?? ''} ${change.after.name}`.trim()
+  if (change.type === 'delete-notebook') return `清理空笔记本：${change.before?.name ?? change.after.name}`
+  if (change.type === 'create-section') return `新建目录：${notebookName(change.after.notebookId)} › ${change.after.name}`
+  if (change.type === 'update-section') return `调整目录：${change.before?.name ?? change.after.name} → ${notebookName(change.after.notebookId)} › ${change.after.name}`
+  return `清理已腾空目录：${change.before?.name ?? change.after.name}`
 }
 
 export function pageLocation(pageId: string, pages: PageSummary[], notebooks: NotebookSummary[]) {

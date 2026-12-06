@@ -16,9 +16,9 @@ export function buildAutomationHandoffText({ baseUrl, token }: AutomationHandoff
 3. 所有请求都带请求头：Authorization: Bearer ${token}
 
 工作流程：
-1. 用 GET /v1/pages 分页读取或搜索笔记；需要正文时再用 GET /v1/pages/{pageId}。
+1. 先用 GET /v1/notebooks 查看笔记本与目录层级，再用 GET /v1/pages 分页读取或搜索笔记；需要正文时再用 GET /v1/pages/{pageId}。
 2. 修改已有笔记时，原样使用读取结果中的 updatedAt 作为 expectedUpdatedAt。
-3. 通过 POST /v1/proposals 提交一个主题明确的修改提案；不要假设提案已经生效。
+3. 通过 POST /v1/proposals 提交一个主题明确的修改提案（可同时包含笔记本、目录与笔记的归类合并操作）；不要假设提案已经生效。
 4. 提交后告诉我提案标题和主要改动，等待我在 Notebook 中查看逐行差异并批准。
 5. 如果收到 409，说明页面已变化：重新读取页面、重新规划，再提交新提案，禁止强行覆盖。
 

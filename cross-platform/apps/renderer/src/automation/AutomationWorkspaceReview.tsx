@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { AutomationProposal } from '@notebook/domain'
 import type { NotebookSummary, PageSummary } from '../model'
 import { flattenPageTree } from '../pageTree'
-import { buildAutomationWorkspaceReview, pageLocation } from './workspaceReview'
+import { applyProposalContainerChanges, buildAutomationWorkspaceReview, describeContainerChange, pageLocation } from './workspaceReview'
 
 interface AutomationWorkspaceReviewProps {
   proposal: AutomationProposal
@@ -13,7 +13,13 @@ interface AutomationWorkspaceReviewProps {
 export function AutomationWorkspaceReview({ proposal, notebooks, pages }: AutomationWorkspaceReviewProps) {
   const [showAll, setShowAll] = useState(false)
   const review = useMemo(() => buildAutomationWorkspaceReview(pages, proposal), [pages, proposal])
+  const afterNotebooks = useMemo(
+    () => applyProposalContainerChanges(notebooks, proposal.containerChanges),
+    [notebooks, proposal.containerChanges],
+  )
+  const containerCount = proposal.containerChanges?.length ?? 0
   const chips = [
+    ...(containerCount ? [['笔记本/目录', containerCount] as const] : []),
     ['影响页面', review.summary.affected],
     ['新增', review.summary.created],
     ['删除', review.summary.deleted],
@@ -32,12 +38,15 @@ export function AutomationWorkspaceReview({ proposal, notebooks, pages }: Automa
     </div>
     <div className="automation-tree-comparison">
       <WorkspaceTree title="修改前" pages={review.beforePages} notebooks={notebooks} affectedPageIds={review.affectedPageIds} showAll={showAll} />
-      <WorkspaceTree title="批准后的状态" pages={review.afterPages} notebooks={notebooks} affectedPageIds={review.affectedPageIds} showAll={showAll} after />
+      <WorkspaceTree title="批准后的状态" pages={review.afterPages} notebooks={afterNotebooks} affectedPageIds={review.affectedPageIds} showAll={showAll} after />
     </div>
     <div className="automation-location-changes">
+      {(proposal.containerChanges ?? []).map((change) => (
+        <div key={change.id}><span>目录结构</span><strong>{describeContainerChange(change, afterNotebooks)}</strong></div>
+      ))}
       {proposal.changes.map((change) => {
         const beforeLocation = change.before ? pageLocation(change.before.pageId, review.beforePages, notebooks) : '不存在'
-        const afterLocation = pageLocation(change.after.pageId, review.afterPages, notebooks)
+        const afterLocation = change.type === 'delete-page' ? '回收站' : pageLocation(change.after.pageId, review.afterPages, afterNotebooks)
         const structural = !change.before || beforeLocation !== afterLocation
         return structural && <div key={change.id}><span>{change.type === 'delete-page' ? '移到回收站' : change.before ? '结构变化' : '新增页面'}</span><strong>{beforeLocation}</strong><b>→</b><strong>{afterLocation}</strong></div>
       })}

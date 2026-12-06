@@ -1,6 +1,7 @@
 export type AutomationRequestOperation =
   | 'guide'
   | 'openapi'
+  | 'list-notebooks'
   | 'list-pages'
   | 'get-page'
   | 'create-proposal'

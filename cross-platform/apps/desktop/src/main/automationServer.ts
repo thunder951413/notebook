@@ -103,7 +103,8 @@ function route(request: IncomingMessage): { operation: AutomationRequestOperatio
   const method = request.method ?? 'GET'
   if (method === 'GET' && url.pathname === '/v1/guide') return { operation: 'guide', payload: {} }
   if (method === 'GET' && url.pathname === '/v1/openapi.json') return { operation: 'openapi', payload: {} }
-  if (method === 'GET' && url.pathname === '/v1/pages') return { operation: 'list-pages', payload: { query: url.searchParams.get('query') ?? '', limit: Number(url.searchParams.get('limit') ?? 100), cursor: url.searchParams.get('cursor') ?? undefined } }
+  if (method === 'GET' && url.pathname === '/v1/notebooks') return { operation: 'list-notebooks', payload: {} }
+  if (method === 'GET' && url.pathname === '/v1/pages') return { operation: 'list-pages', payload: { query: url.searchParams.get('query') ?? '', limit: Number(url.searchParams.get('limit') ?? 100), cursor: url.searchParams.get('cursor') ?? undefined, sectionId: url.searchParams.get('sectionId') ?? undefined, kind: url.searchParams.get('kind') ?? undefined } }
   const page = url.pathname.match(/^\/v1\/pages\/([^/]+)$/)
   if (method === 'GET' && page) return { operation: 'get-page', payload: { pageId: decodeURIComponent(page[1]!) } }
   if (method === 'POST' && url.pathname === '/v1/proposals') return { operation: 'create-proposal', payload: undefined }

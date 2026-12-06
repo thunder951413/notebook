@@ -103,9 +103,12 @@ impl Drop for Harness {
 fn routes_match_the_electron_api() {
     assert_eq!(route("GET", "/v1/guide").unwrap().0, "guide");
     assert_eq!(route("GET", "/v1/openapi.json").unwrap().0, "openapi");
+    assert_eq!(route("GET", "/v1/notebooks").unwrap(), ("list-notebooks", json!({})));
     let (operation, payload) = route("GET", "/v1/pages?query=%E4%BC%9A%E8%AE%AE&limit=5&cursor=c1").unwrap();
     assert_eq!(operation, "list-pages");
     assert_eq!(payload, json!({ "query": "会议", "limit": 5.0, "cursor": "c1" }));
+    let (_, filtered) = route("GET", "/v1/pages?sectionId=sec-1&kind=document").unwrap();
+    assert_eq!(filtered, json!({ "query": "", "limit": 100.0, "sectionId": "sec-1", "kind": "document" }));
     assert_eq!(route("GET", "/v1/pages/a%2Fb").unwrap().1, json!({ "pageId": "a/b" }));
     assert_eq!(route("GET", "/v1/proposals/p-1").unwrap(), ("get-proposal", json!({ "proposalId": "p-1" })));
     assert_eq!(route("POST", "/v1/proposals").unwrap().0, "create-proposal");

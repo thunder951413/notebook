@@ -39,6 +39,9 @@ test('preserves the exact attachment reference set in AI edits', () => {
   expect(() => validateAutomationMarkdown('删除了图片', baseline)).toThrow('不得删除')
   expect(() => validateAutomationMarkdown(`${baseline}\n\n[附件](notebook-asset:invented)`, baseline)).toThrow('不得新增')
   expect(() => validateAutomationMarkdown('![新图](notebook-asset:invented)')).toThrow('不得新增')
+  const legacyExternalImage = '说明\n\n![](https://intranet.example/diagram.png)'
+  expect(() => validateAutomationMarkdown(`整理标题\n\n![](https://intranet.example/diagram.png)`, legacyExternalImage)).not.toThrow()
+  expect(() => validateAutomationMarkdown(`${legacyExternalImage}\n\n![](https://tracker.example/pixel.png)`, legacyExternalImage)).toThrow('notebook-asset')
 })
 
 test('excludes locked pages even inside a public section', () => {
@@ -67,11 +70,19 @@ test('redacts stored proposal snapshots after a page becomes private or deleted'
   expect(JSON.stringify(result)).not.toContain('绝不能再次返回')
 })
 
-test('rejects duplicate operations against the same existing page', () => {
+test('rejects duplicate operations against the same existing page, notebook, or section', () => {
   expect(() => validateProposalOperations([
     { type: 'update-page', pageId: 'same', expectedUpdatedAt: now, title: 'A' },
     { type: 'delete-page', pageId: 'same', expectedUpdatedAt: now },
   ])).toThrow('多次操作')
+  expect(() => validateProposalOperations([
+    { type: 'update-notebook', notebookId: 'nb-1', name: 'A' },
+    { type: 'delete-notebook', notebookId: 'nb-1' },
+  ])).toThrow('多次操作同一笔记本')
+  expect(() => validateProposalOperations([
+    { type: 'create-section', sectionId: 'sec-1', rootPageId: 'root-1', notebookId: 'nb-1', name: '目录', markdown: '' },
+    { type: 'delete-section', sectionId: 'sec-1', fallbackSectionId: 'sec-2' },
+  ])).toThrow('多次操作同一分区')
 })
 
 test('requires implicit descendant moves to be accepted with their parent', () => {
