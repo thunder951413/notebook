@@ -6,8 +6,7 @@
 
 | 端 | 自动保留上限 | 获取方式 |
 | --- | --- | --- |
-| Tauri（桌面主壳） | 2 MiB 活动文件 + 1 个归档，合计 4 MiB | 设置 → 诊断日志 → 导出日志 / 显示日志位置（macOS 默认在 `~/Library/Logs/io.github.notebook.desktop/`） |
-| Electron（已废弃） | 2 MiB 活动文件 + 1 个归档，合计 4 MiB | 设置中的诊断区域 → 导出日志 / 显示日志位置 |
+| Tauri（桌面端） | 2 MiB 活动文件 + 1 个归档，合计 4 MiB | 设置 → 数据与备份 → 诊断日志 → 导出日志 / 显示日志位置（macOS 默认在 `~/Library/Logs/io.github.notebook.desktop/`） |
 | Android | 512 KiB 活动文件 + 3 个归档，合计 2 MiB | 设置与同步 → 诊断日志 → 导出；Debug 可直接 adb 提取 |
 | 网页服务器 | 512 KiB × 4 文件，合计 2 MiB | 设置 → 导出服务器诊断，或 DATA_DIR/diagnostics |
 | 网页浏览器 | 最多 200 条，且不超过 256 KiB | 设置 → 导出浏览器诊断 |
@@ -46,9 +45,19 @@ adb logcat -b crash -d -v threadtime > notebook-phone-crash.txt
 
 ## 桌面端
 
-用应用中的“显示日志位置”确定实际路径，然后导出保留的完整日志。路径因安装名称和系统而异；不要只发最近几行，也不用打包整个笔记库。
+用应用中的“在访达/文件管理器中显示”确定实际路径，然后导出保留的完整日志。不要只发最近几行，也不用打包整个笔记库。
 
-查看 `storage/renderer-flush`、`lifecycle/renderer-reload` 和 `sync/webdav-*` 等操作的开始与结果。操作编号、时间和耗时用于区分：编辑没有进入保存、持久化失败、同步未发出、网络超时，或远端返回异常。详细字段与路径见 [桌面诊断说明](../cross-platform/apps/desktop/DIAGNOSTICS.md)。
+查看 `storage/renderer-flush`、`lifecycle/renderer-reload` 和 `sync/webdav-*` 等操作的开始与结果。操作编号（`operationId`）、时间和耗时用于区分：编辑没有进入保存、持久化失败、同步未发出、网络超时，或远端返回异常。
+
+常见错误码含义：
+
+| 错误码 | 常见含义 |
+| --- | --- |
+| `ENOSPC` | 本机磁盘空间或存储配额已满 |
+| `EACCES`, `EPERM` | 当前目录无写入权限 |
+| `ETIMEDOUT` | 网络请求或退出前保存握手超出时限 |
+| `ECONNRESET` | 远端服务器或代理重置连接 |
+| `ENOTFOUND`, `ERR_NAME_NOT_RESOLVED` | DNS 无法解析服务器域名 |
 
 ## 网页端
 

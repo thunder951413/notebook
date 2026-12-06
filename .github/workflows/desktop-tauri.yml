@@ -1,17 +1,14 @@
 name: Desktop (Tauri)
 
-# Builds the macOS app (Apple Silicon) and the Windows installer (x64) and
-# publishes both on one GitHub Release.
-# Releases are unsigned (no Apple Developer ID, no Windows code-signing
-# certificate). The in-app updater downloads the package itself, verifies the
-# SHA-256 and installs it; a copy downloaded with a browser needs on the Mac:
-#   xattr -cr /Applications/Notebook.app
-# and on Windows shows a SmartScreen notice ("More info" → "Run anyway").
+# Builds the macOS app (Apple Silicon), Windows installer (x64), and Linux
+# packages (x64 AppImage + DEB) and publishes them atomically on one GitHub Release.
 #
 # Release contract read by apps/tauri/src-tauri/src/updater.rs:
 #   tag     desktop-v<version>
 #   assets  Notebook-macos-arm64.zip, Notebook-macos-arm64.zip.sha256
 #           Notebook-windows-x64-setup.exe, Notebook-windows-x64-setup.exe.sha256
+#           Notebook-linux-x64.AppImage, Notebook-linux-x64.AppImage.sha256
+#           Notebook-linux-x64.deb, Notebook-linux-x64.deb.sha256
 
 permissions:
   contents: write
@@ -22,10 +19,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version, for example 3.0.1 (tag desktop-v3.0.1 is created)'
+        description: 'Version, for example 3.7.0 (tag desktop-v3.7.0 is created)'
         required: true
       publish:
-        description: 'Publish on the GitHub Release (off: the Windows installer is only kept as a build artifact)'
+        description: 'Publish on the GitHub Release (off: installers are only kept as build artifacts)'
         type: boolean
         default: true
 
@@ -75,14 +72,11 @@ jobs:
           bundle="cross-platform/apps/tauri/src-tauri/target/release/bundle/macos/Notebook.app"
           version_in_bundle="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")"
           if [ "$version_in_bundle" != "$VERSION" ]; then echo "Bundle version $version_in_bundle != $VERSION" >&2; exit 1; fi
-          # No Developer ID: seal the bundle with an ad-hoc signature so macOS
-          # sees one consistent identity (the linker only signs the binary).
           codesign --force --deep --sign - "$bundle"
           codesign --verify --deep --strict "$bundle"
           ditto -c -k --keepParent "$bundle" Notebook-macos-arm64.zip
           shasum -a 256 Notebook-macos-arm64.zip | awk '{print $1"  Notebook-macos-arm64.zip"}' > Notebook-macos-arm64.zip.sha256
           cat Notebook-macos-arm64.zip.sha256
-          # Source maps for mapping crash stacks in the diagnostics log.
           (cd cross-platform/apps/tauri/dist-maps && zip -q -r "$GITHUB_WORKSPACE/Notebook-sourcemaps.zip" .)
       - name: Stage GitHub Release (Draft)
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -90,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          notes=$'Notebook 桌面版（Tauri）\n\n已安装的应用会自动下载、校验 SHA-256 并安装此更新。\n\nMac（Apple 芯片）首次手动安装：解压 Notebook-macos-arm64.zip，把 Notebook.app 拖到“应用程序”，然后在终端执行：\n\n    xattr -cr /Applications/Notebook.app\n\n应用未经 Apple 签名，所以需要这一步。\n\nWindows 首次安装：运行 Notebook-windows-x64-setup.exe（安装到当前用户，无需管理员）。应用未签名，SmartScreen 提示时点“更多信息”→“仍要运行”。'
+          notes=$'Notebook 桌面版（Tauri · macOS / Windows / Linux）\n\n已安装的 macOS 与 Windows 应用会自动下载、校验 SHA-256 并安装此更新；Linux 用户可下载 AppImage 或 DEB 安装包并核对 .sha256。\n\nMac（Apple 芯片）首次手动安装：解压 Notebook-macos-arm64.zip，把 Notebook.app 拖到“应用程序”，然后在终端执行：\n\n    xattr -cr /Applications/Notebook.app\n\nWindows 首次安装：运行 Notebook-windows-x64-setup.exe（安装到当前用户，无需管理员）。SmartScreen 提示时点“更多信息”→“仍要运行”。\n\nLinux 安装：赋予 Notebook-linux-x64.AppImage 可执行权限直接运行，或使用 sudo apt install ./Notebook-linux-x64.deb 安装。'
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Notebook 桌面版 $VERSION" --notes "$notes" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
@@ -152,14 +146,101 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes=$'Notebook 桌面版（Tauri）\n\n已安装的应用会自动下载、校验 SHA-256 并安装此更新。\n\nMac（Apple 芯片）首次手动安装：解压 Notebook-macos-arm64.zip，把 Notebook.app 拖到“应用程序”，然后在终端执行：\n\n    xattr -cr /Applications/Notebook.app\n\n应用未经 Apple 签名，所以需要这一步。\n\nWindows 首次安装：运行 Notebook-windows-x64-setup.exe（安装到当前用户，无需管理员）。应用未签名，SmartScreen 提示时点“更多信息”→“仍要运行”。'
+          notes=$'Notebook 桌面版（Tauri · macOS / Windows / Linux）\n\n已安装的 macOS 与 Windows 应用会自动下载、校验 SHA-256 并安装此更新；Linux 用户可下载 AppImage 或 DEB 安装包并核对 .sha256。'
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Notebook 桌面版 $VERSION" --notes "$notes" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
           gh release upload "$TAG" Notebook-windows-x64-setup.exe Notebook-windows-x64-setup.exe.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install WebKitGTK and AppImage system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.9.0 }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: cross-platform/pnpm-lock.yaml }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: cross-platform/apps/tauri/src-tauri }
+      - name: Resolve version
+        shell: bash
+        run: |
+          version="${{ inputs.version || github.ref_name }}"
+          version="${version#desktop-v}"
+          version="${version#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Invalid version: $version" >&2; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=desktop-v$version" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        working-directory: cross-platform
+        run: pnpm install --frozen-lockfile
+      - name: Rust tests
+        working-directory: cross-platform
+        run: |
+          cargo test --manifest-path crates/notebook-sync/Cargo.toml
+          cargo test --manifest-path crates/notebook-automation/Cargo.toml
+          (cd apps/tauri/src-tauri && cargo test)
+      - name: Build Linux AppImage and DEB
+        working-directory: cross-platform/apps/tauri
+        run: pnpm exec tauri build --bundles appimage,deb --config "{\"version\":\"$VERSION\"}"
+      - name: Package
+        shell: bash
+        run: |
+          appimage="$(ls cross-platform/apps/tauri/src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)"
+          deb="$(ls cross-platform/apps/tauri/src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
+          cp "$appimage" Notebook-linux-x64.AppImage
+          chmod +x Notebook-linux-x64.AppImage
+          cp "$deb" Notebook-linux-x64.deb
+          sha256sum Notebook-linux-x64.AppImage | awk '{print $1"  Notebook-linux-x64.AppImage"}' > Notebook-linux-x64.AppImage.sha256
+          sha256sum Notebook-linux-x64.deb | awk '{print $1"  Notebook-linux-x64.deb"}' > Notebook-linux-x64.deb.sha256
+          cat Notebook-linux-x64.AppImage.sha256
+          cat Notebook-linux-x64.deb.sha256
+      - name: Keep Linux packages (not published)
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notebook-linux-x64
+          path: |
+            Notebook-linux-x64.AppImage
+            Notebook-linux-x64.AppImage.sha256
+            Notebook-linux-x64.deb
+            Notebook-linux-x64.deb.sha256
+          retention-days: 3
+      - name: Stage GitHub Release (Draft)
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          notes=$'Notebook 桌面版（Tauri · macOS / Windows / Linux）\n\n已安装的 macOS 与 Windows 应用会自动下载、校验 SHA-256 并安装此更新；Linux 用户可下载 AppImage 或 DEB 安装包并核对 .sha256。'
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Notebook 桌面版 $VERSION" --notes "$notes" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          fi
+          gh release upload "$TAG" \
+            Notebook-linux-x64.AppImage \
+            Notebook-linux-x64.AppImage.sha256 \
+            Notebook-linux-x64.deb \
+            Notebook-linux-x64.deb.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
   publish:
-    needs: [macos, windows]
+    needs: [macos, windows, linux]
     if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -173,7 +254,15 @@ jobs:
           version="${version#v}"
           tag="desktop-v$version"
           assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-          for required in Notebook-macos-arm64.zip Notebook-macos-arm64.zip.sha256 Notebook-windows-x64-setup.exe Notebook-windows-x64-setup.exe.sha256; do
+          for required in \
+            Notebook-macos-arm64.zip \
+            Notebook-macos-arm64.zip.sha256 \
+            Notebook-windows-x64-setup.exe \
+            Notebook-windows-x64-setup.exe.sha256 \
+            Notebook-linux-x64.AppImage \
+            Notebook-linux-x64.AppImage.sha256 \
+            Notebook-linux-x64.deb \
+            Notebook-linux-x64.deb.sha256; do
             echo "$assets" | grep -Fxq "$required" || { echo "Missing required release asset: $required" >&2; exit 1; }
           done
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

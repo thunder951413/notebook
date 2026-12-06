@@ -3,18 +3,9 @@ packages:
   - packages/*
   - services/*
 
-onlyBuiltDependencies:
-  - electron
-  - electron-winstaller
-  - esbuild
-
 allowBuilds:
-  electron: true
-  electron-winstaller: true
   esbuild: true
   better-sqlite3: true
-  # ssh2 has a complete JavaScript implementation; the optional native CPU
-  # feature probe is deliberately disabled for deterministic desktop packages.
   cpu-features: false
   ssh2: false
 
@@ -27,6 +18,5 @@ overrides:
   # One ProseMirror view for tiptap and the app: two copies break instanceof
   # checks and carry an XSS advisory below 1.42.3.
   prosemirror-view: 1.42.6
-  # Same-major patches for the Electron shell's transitive dependencies.
   'brace-expansion@^2': 2.1.7
   'js-yaml@^4': 4.3.2
