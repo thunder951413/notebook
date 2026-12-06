@@ -52,6 +52,7 @@ export interface CommandPaletteOptions {
   setVimEnabled: Dispatch<SetStateAction<boolean>>
   setAiWorkspaceOpen: Dispatch<SetStateAction<boolean>>
   openAssistant: () => void
+  openProposalReview?: () => void
   setFocusMode: Dispatch<SetStateAction<boolean>>
   setSettingsPage: Dispatch<SetStateAction<SettingsPageId>>
   setSettingsOpen: Dispatch<SetStateAction<boolean>>
@@ -124,8 +125,8 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
       { id: 'command:reference-help', group: 'command', title: '双链使用说明', subtitle: '页面链接、块引用与内容嵌入', keywords: '双链 双链说明 使用说明 帮助 教程 双向链接 wiki link backlink 引用 嵌入 [[', run: () => options.setReferenceHelpOpen(true) },
       hasActivePage && activeArea === 'notes' && { id: 'command:vim', group: 'command', title: options.vimEnabled ? '关闭 Vim 模式' : '启用 Vim 模式', keywords: 'normal insert esc', run: () => options.setVimEnabled((value) => !value) },
       { id: 'command:navigation', group: 'command', title: options.navigationOpen ? '隐藏导航窗格' : '显示导航窗格', keywords: '侧栏 左侧', run: options.toggleNavigation },
-      { id: 'command:assistant', group: 'command', title: '打开 AI 助手', subtitle: '问答、生成、整理、改写与测验', keywords: '智能 ai 总结 问答 整理 测验 quiz', run: options.openAssistant },
-      { id: 'command:ai', group: 'command', title: '打开 AI 校订台', subtitle: '审阅外部 AI 的修改提案、逐行差异和对话', keywords: '智能 ai 工作区 修改 对比 提案 @', run: () => options.setAiWorkspaceOpen(true) },
+      { id: 'command:assistant', group: 'command', title: '打开 AI 助手', subtitle: '问答、生成、整理、改写、测验与提案校订', keywords: '智能 ai 总结 问答 整理 测验 quiz', run: options.openAssistant },
+      { id: 'command:ai', group: 'command', title: '打开 AI 校订台', subtitle: '在 AI 助手中逐项审阅外部 AI 修改提案与差异', keywords: '智能 ai 工作区 修改 对比 提案 校订 @', run: () => { if (options.openProposalReview) options.openProposalReview(); else options.setAiWorkspaceOpen(true) } },
       hasActivePage && activeArea === 'notes' && { id: 'command:focus', group: 'command', title: options.focusMode ? '退出聚焦模式' : '进入聚焦模式', keywords: '全屏 最大化', run: () => options.setFocusMode((value) => !value) },
       { id: 'command:settings', group: 'command', title: '打开设置', keywords: '偏好 配置', run: () => { options.setSettingsPage('general'); options.setSettingsOpen(true) } },
       { id: 'command:import', group: 'command', title: '导入文件或备份', keywords: '迁移 markdown zip nbx', run: options.chooseImport },

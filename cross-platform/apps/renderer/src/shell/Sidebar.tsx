@@ -92,6 +92,7 @@ export interface SidebarProps {
   onTreeFilterChange?: (value: string) => void
   resizer?: ReactNode
   assistantOpen?: boolean
+  assistantBadge?: number
   onAssistant?: () => void
 }
 
@@ -99,7 +100,7 @@ export interface SidebarProps {
  * Source list in the frosted window material (Apple Notes / Mail): smart
  * collections, notebooks with their page trees, tags, and the sync state.
  */
-export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, settingsRef, onSettings, onHide, onNewNotebook, onNewNote, onCollapseAll, canCollapseAll = false, onLocateActive, canLocateActive = false, treeFilter = '', onTreeFilterChange, resizer, assistantOpen = false, onAssistant }: SidebarProps) {
+export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, settingsRef, onSettings, onHide, onNewNotebook, onNewNote, onCollapseAll, canCollapseAll = false, onLocateActive, canLocateActive = false, treeFilter = '', onTreeFilterChange, resizer, assistantOpen = false, assistantBadge, onAssistant }: SidebarProps) {
   const [allTags, setAllTags] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const filterInputRef = useRef<HTMLInputElement>(null)
@@ -117,7 +118,7 @@ export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, s
         <SidebarItem icon={<MailInbox20Regular />} label="待处理" count={counts.pending} badge={counts.pendingBadge} selected={!assistantOpen && scope.kind === 'pending'} onClick={() => onScope({ kind: 'pending' })} />
         <SidebarItem icon={<CheckmarkCircle20Regular />} label="待办" count={counts.tasks} badge={counts.taskBadge} badgeTone={counts.taskOverdue ? 'alert' : 'normal'} selected={!assistantOpen && scope.kind === 'tasks'} onClick={() => onScope({ kind: 'tasks' })} />
         <SidebarItem icon={<Delete20Regular />} label="回收站" count={counts.trash || undefined} selected={!assistantOpen && scope.kind === 'trash'} onClick={() => onScope({ kind: 'trash' })} />
-        {onAssistant && <SidebarItem icon={<Sparkle20Regular />} label="AI 助手" selected={assistantOpen} onClick={onAssistant} />}
+        {onAssistant && <SidebarItem icon={<Sparkle20Regular />} label="AI 助手" badge={assistantBadge} selected={assistantOpen} onClick={onAssistant} />}
       </div>
       <div className="sidebar-group sidebar-notebooks-group" role="group" aria-label="笔记本">
         <div className="sidebar-group-title">

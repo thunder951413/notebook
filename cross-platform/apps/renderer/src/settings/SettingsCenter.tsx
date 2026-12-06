@@ -67,6 +67,7 @@ interface SettingsCenterProps {
   onMigrateFromSsh: () => Promise<{ published: number }>
   onApplyAutomationProposal: (proposalId: string) => Promise<void>
   onRejectAutomationProposal: (proposalId: string) => Promise<void>
+  onOpenProposalReview?: () => void
   /** Self-service repair tools for WebDAV synchronization. */
   syncRepair?: {
     status: () => Promise<{ pending: number; conflictCopies: number }>
@@ -138,7 +139,7 @@ function trapDialogKey(event: KeyboardEvent, container: HTMLElement, onClose: ()
   }
 }
 
-export function SettingsCenter({ initialPage = 'general', theme, themePreference, accentColor, editorFont = 'sans', syncState, syncError, syncProgress, currentPageTitle, currentNotebookName, transferMessage, dataRoot, desktop, aiService, collaborationService, privacyAvailable, privacyConfigured, privacyUnlocked, automationProposals, automationNotebooks, automationPages, onClose, onThemePreferenceChange, onAccentColorChange, onEditorFontChange, onSyncNow, onImport, onExportPage, onExportPageArchive, onExportNotebookMarkdown, onExportAllMarkdown, onPrint, onExportWorkspace, onExportEncrypted, onResetHistory, onChooseDataRoot, onPrivacyAction, onMigrateFromSsh, onApplyAutomationProposal, onRejectAutomationProposal, syncRepair }: SettingsCenterProps) {
+export function SettingsCenter({ initialPage = 'general', theme, themePreference, accentColor, editorFont = 'sans', syncState, syncError, syncProgress, currentPageTitle, currentNotebookName, transferMessage, dataRoot, desktop, aiService, collaborationService, privacyAvailable, privacyConfigured, privacyUnlocked, automationProposals, automationNotebooks, automationPages, onClose, onThemePreferenceChange, onAccentColorChange, onEditorFontChange, onSyncNow, onImport, onExportPage, onExportPageArchive, onExportNotebookMarkdown, onExportAllMarkdown, onPrint, onExportWorkspace, onExportEncrypted, onResetHistory, onChooseDataRoot, onPrivacyAction, onMigrateFromSsh, onApplyAutomationProposal, onRejectAutomationProposal, onOpenProposalReview, syncRepair }: SettingsCenterProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const qrDialogRef = useRef<HTMLElement>(null)
@@ -858,6 +859,7 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
               {automationMessage && <div className="sync-settings-result" role="status">{automationMessage}</div>}
             </SettingsSection>
             <SettingsSection title="待审阅修改" description="逐笔记查看标题、正文和层级变化。应用前会再次检查页面版本，避免覆盖你刚刚做的编辑。">
+              {onOpenProposalReview && <div className="settings-action-grid"><Button appearance="secondary" onClick={onOpenProposalReview}>在 AI 助手中逐项校订</Button></div>}
               <div className="automation-proposals">
                 {automationProposals.length === 0 && <div className="diagnostic-empty">还没有外部 AI 修改提案。</div>}
                 {automationProposals.map((proposal) => <details key={proposal.id} className={`automation-proposal ${proposal.status}`} open={proposal.status === 'pending'}>

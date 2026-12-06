@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { Button } from '@fluentui/react-components'
 import DOMPurify from 'dompurify'
 import { ArrowUp20Filled, Copy20Regular, DocumentAdd20Regular, Filter20Regular, Search20Regular, Sparkle20Regular, Stop20Filled } from '@fluentui/react-icons'
+import type { AutomationProposal } from '@notebook/domain'
 import type { NotebookSummary, PageSummary } from '../model'
 import { closeOnEscape } from '../components/dialogKeys'
 import { flattenPageTree } from '../pageTree'
@@ -36,11 +37,13 @@ import { completeAI } from '../ai/completion'
 import type { PlanGroup } from '../ai/organize'
 import type { ApplyOutcome } from '../ai/organizeApply'
 import { OrganizePanel } from './OrganizePanel'
+import { ProposalsPanel } from './ProposalsPanel'
 import { QuizPanel } from './QuizPanel'
 import { RewritePanel } from './RewritePanel'
 import { credentialStoreName } from '../shell/keys'
 
-type Tab = 'ask' | 'generate' | 'search' | 'merge' | 'organize' | 'rewrite' | 'quiz'
+export type AssistantTab = 'ask' | 'generate' | 'search' | 'merge' | 'organize' | 'rewrite' | 'quiz' | 'proposals'
+type Tab = AssistantTab
 type Message = { id: string; role: 'user' | 'assistant'; content: string; sources?: ContextSource[]; failed?: boolean; task?: AssistantTask }
 type SearchHit = { page: PageSummary; path: string; reason: string }
 
@@ -49,6 +52,11 @@ export interface AssistantViewProps {
   notebooks: NotebookSummary[]
   tags: Array<{ name: string; count: number }>
   initialScope?: AssistantScope
+  initialTab?: AssistantTab
+  proposals?: AutomationProposal[]
+  openFullWorkspace?: () => void
+  onApplyProposal?: (proposalId: string, acceptedChangeIds?: string[]) => Promise<void>
+  onRejectProposal?: (proposalId: string) => Promise<void>
   loadMarkdown(pageId: string): Promise<string | undefined>
   loadDocument(pageId: string): Promise<Record<string, unknown> | undefined>
   openPage(pageId: string): void
@@ -92,16 +100,33 @@ function formatCount(characters: number) {
 
 /**
  * The AI assistant: choose notebooks, folders, notes or tags as the scope,
- * then ask questions, generate summaries, search by meaning, or merge the
- * notes into one Markdown document to copy, save or send to the AI.
+ * then ask questions, generate summaries, search by meaning, merge notes, or
+ * review external AI modification proposals in one unified workspace.
  */
-export function AssistantView({ pages, notebooks, tags, initialScope, loadMarkdown, loadDocument, openPage, createNote, openAISettings, applyPlan }: AssistantViewProps) {
+export function AssistantView({
+  pages,
+  notebooks,
+  tags,
+  initialScope,
+  initialTab = 'ask',
+  proposals = [],
+  openFullWorkspace,
+  onApplyProposal,
+  onRejectProposal,
+  loadMarkdown,
+  loadDocument,
+  openPage,
+  createNote,
+  openAISettings,
+  applyPlan,
+}: AssistantViewProps) {
   const [scope, setScope] = useState<AssistantScope>(() => initialScope ?? readSavedScope() ?? emptyScope())
   useEffect(() => { try { localStorage.setItem(SCOPE_KEY, JSON.stringify(scope)) } catch { /* storage unavailable */ } }, [scope])
   const allNotes = useMemo(() => pages.filter((page) => page.kind !== 'task' && !page.locked), [pages])
   const scopedPages = useMemo(() => scopeIsEmpty(scope) ? allNotes : resolveScope(scope, pages, notebooks), [allNotes, notebooks, pages, scope])
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [tab, setTab] = useState<Tab>('ask')
+  const [tab, setTab] = useState<Tab>(initialTab)
+  const pendingProposalsCount = useMemo(() => proposals.filter((item) => item.status === 'pending').length, [proposals])
   // Organize/rewrite/quiz results are expensive (or a session in progress): keep the panels alive across tab switches.
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set())
   useEffect(() => { if ((tab === 'organize' || tab === 'rewrite' || tab === 'quiz') && !visited.has(tab)) setVisited(new Set([...visited, tab])) }, [tab, visited])
@@ -282,15 +307,15 @@ export function AssistantView({ pages, notebooks, tags, initialScope, loadMarkdo
         setPicked(new Set(last ? [last.id] : []))
         setExporting(true)
       }}><DocumentAdd20Regular />{exporting ? '取消导出' : '导出'}</button>}
-      <button type="button" className={`assistant-scope ${pickerOpen ? 'open' : ''}`} aria-expanded={pickerOpen} onClick={() => setPickerOpen((value) => !value)}>
+      {tab !== 'proposals' && <button type="button" className={`assistant-scope ${pickerOpen ? 'open' : ''}`} aria-expanded={pickerOpen} onClick={() => setPickerOpen((value) => !value)}>
         <Filter20Regular />
         <span className="assistant-scope-label">范围：{label}</span>
         <span className="assistant-scope-count">{scopedPages.length} 篇</span>
-      </button>
+      </button>}
     </header>
-    {pickerOpen && <ScopePicker scope={scope} pages={pages} notebooks={notebooks} tags={tags} onChange={setScope} onDone={() => setPickerOpen(false)} />}
+    {pickerOpen && tab !== 'proposals' && <ScopePicker scope={scope} pages={pages} notebooks={notebooks} tags={tags} onChange={setScope} onDone={() => setPickerOpen(false)} />}
     <div className="assistant-tabs" role="tablist" aria-label="AI 功能">
-      {([['ask', '问答'], ['generate', '生成'], ['search', '搜索'], ['merge', '合并'], ['organize', '整理'], ['rewrite', '改写'], ['quiz', '测验']] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'selected' : ''} onClick={() => { setTab(id); setNotice(undefined) }}>{name}</button>)}
+      {([['ask', '问答'], ['generate', '生成'], ['search', '搜索'], ['merge', '合并'], ['organize', '整理'], ['rewrite', '改写'], ['quiz', '测验'], ['proposals', pendingProposalsCount > 0 ? `校订（${pendingProposalsCount}）` : '校订']] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'selected' : ''} onClick={() => { setTab(id); setNotice(undefined) }}>{name}</button>)}
     </div>
     {needsSetup && <div className="assistant-setup" role="note">
       <strong>还没有配置 AI</strong>
@@ -367,6 +392,16 @@ export function AssistantView({ pages, notebooks, tags, initialScope, loadMarkdo
     {(tab === 'quiz' || visited.has('quiz')) && <div className="assistant-plan" hidden={tab !== 'quiz'}>
       <QuizPanel {...planProps} />
     </div>}
+    {tab === 'proposals' && <ProposalsPanel
+      proposals={proposals}
+      notebooks={notebooks}
+      pages={allNotes}
+      openPage={openPage}
+      openAISettings={openAISettings}
+      openFullWorkspace={openFullWorkspace}
+      onApplyProposal={onApplyProposal ?? (async () => {})}
+      onRejectProposal={onRejectProposal ?? (async () => {})}
+    />}
 
     {exporting && <div className="assistant-export-bar">
       <span>已选 {picked.size} 条回复</span>
