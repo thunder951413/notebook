@@ -178,7 +178,7 @@ test('falls back to searching on this thread when the worker cannot start or fai
 test('edits made while the index is building are applied instead of restarting the build', async () => {
   const db = await library()
   const cache = trackIndex(new SearchCache())
-  const fullReads = vi.spyOn(db.documents, 'toArray')
+  const fullReads = vi.spyOn(db.documents, 'bulkGet')
   const building = cache.search(db, 'workspace-a', 'lighthouses')
   cache.upsert(page('gamma', 'Gamma'), 'lighthouses again')
   cache.remove('workspace-a', 'alpha')

@@ -156,28 +156,39 @@ export class TransferRepository extends SyncRepository {
 
   async exportData(workspaceId: UUID): Promise<NotebookDataBundle> {
     const notebooks = await this.db.notebooks.where('workspaceId').equals(workspaceId).toArray()
-    const notebookIds = new Set(notebooks.map((item) => item.id))
-    const sections = (await this.db.sections.toArray()).filter((item) => notebookIds.has(item.notebookId))
+    const notebookIdList = notebooks.map((item) => item.id)
     const pages = await this.db.pages.where('workspaceId').equals(workspaceId).toArray()
-    const pageIds = new Set(pages.map((item) => item.id))
-    const tombstones = await this.db.tombstones.where('workspaceId').equals(workspaceId).toArray()
+    const pageIdList = pages.map((item) => item.id)
+    const pageById = new Map(pages.map((item) => [item.id, item]))
+    const [sections, documents, tags, pageTags, taskSteps, assets, pageLinks, readingPositions, revisions, tombstones] = await Promise.all([
+      notebookIdList.length ? this.db.sections.where('notebookId').anyOf(notebookIdList).toArray() : Promise.resolve([]),
+      pageIdList.length ? this.db.documents.where('pageId').anyOf(pageIdList).toArray() : Promise.resolve([]),
+      this.db.tags.where('workspaceId').equals(workspaceId).toArray(),
+      pageIdList.length ? this.db.pageTags.where('pageId').anyOf(pageIdList).toArray() : Promise.resolve([]),
+      pageIdList.length ? this.db.taskSteps.where('pageId').anyOf(pageIdList).toArray() : Promise.resolve([]),
+      pageIdList.length ? this.db.assets.where('pageId').anyOf(pageIdList).toArray() : Promise.resolve([]),
+      this.db.pageLinks.where('workspaceId').equals(workspaceId).toArray(),
+      pageIdList.length ? this.db.readingPositions.where('pageId').anyOf(pageIdList).toArray() : Promise.resolve([]),
+      pageIdList.length ? this.db.revisions.where('pageId').anyOf(pageIdList).toArray() : Promise.resolve([]),
+      this.db.tombstones.where('workspaceId').equals(workspaceId).toArray(),
+    ])
     const activeTombstones = tombstones.filter((item) => {
       if (item.entityType !== 'page') return true
-      const page = pages.find((candidate) => candidate.id === item.entityId)
+      const page = pageById.get(item.entityId)
       return !page || Boolean(page.deletedAt) || item.deletedAt >= page.updatedAt
     })
     return {
       notebooks, sections, pages,
-      documents: (await this.db.documents.toArray()).filter((item) => pageIds.has(item.pageId)),
-      tags: await this.db.tags.where('workspaceId').equals(workspaceId).toArray(),
-      pageTags: (await this.db.pageTags.toArray()).filter((item) => pageIds.has(item.pageId)),
-      taskSteps: (await this.db.taskSteps.toArray()).filter((item) => pageIds.has(item.pageId)),
-      assets: (await this.db.assets.toArray()).filter((item) => pageIds.has(item.pageId)),
-      pageLinks: await this.db.pageLinks.where('workspaceId').equals(workspaceId).toArray(),
+      documents,
+      tags,
+      pageTags,
+      taskSteps,
+      assets,
+      pageLinks,
       knowledgeEntities: [],
       knowledgeRelations: [],
-      readingPositions: (await this.db.readingPositions.toArray()).filter((item) => pageIds.has(item.pageId)),
-      revisions: (await this.db.revisions.toArray()).filter((item) => pageIds.has(item.pageId)),
+      readingPositions,
+      revisions,
       comments: [],
       tombstones: activeTombstones,
     }

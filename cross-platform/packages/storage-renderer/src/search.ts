@@ -1,7 +1,13 @@
+import type { EntityTable } from 'dexie'
 import MiniSearch from 'minisearch'
-import type { Page } from '@notebook/domain'
-import type { NotebookRendererDatabase } from './database'
+import type { Page, PageDocument } from '@notebook/domain'
 import { extractText } from './util'
+
+/** Minimal read-only database slice needed by full-text search (keeps the search worker free of schema/editor bundles). */
+export interface SearchDatabase {
+  pages: EntityTable<Page, 'id'>
+  documents: EntityTable<PageDocument, 'pageId'>
+}
 
 export const SEARCH_INDEX_CHUNK_SIZE = 24
 /** Text indexed between two yields while building, so a few book-sized notes do not block input together. */
@@ -52,12 +58,12 @@ const pageHeaderHaystack = (page: Page) => normalizeHaystack(`${page.title}\n${p
 export interface SearchIndex {
   upsert(page: Page, text?: string): void
   remove(workspaceId: string, pageId: string): void
-  refresh(workspaceId: string, pageIds: Iterable<string>, db: NotebookRendererDatabase): Promise<void>
+  refresh(workspaceId: string, pageIds: Iterable<string>, db: SearchDatabase): Promise<void>
   invalidate(workspaceId: string): void
   close(): void
-  search(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<Page[]>
-  candidates(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number): Promise<Page[]>
-  hits(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<SearchHit[]>
+  search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<Page[]>
+  candidates(db: SearchDatabase, workspaceId: string, query: string, limit?: number): Promise<Page[]>
+  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<SearchHit[]>
 }
 
 type QueuedMutation = (entry: SearchCacheEntry) => Promise<void> | void
@@ -119,15 +125,15 @@ export class SearchCache implements SearchIndex {
     entry.haystackByPage.delete(pageId)
   }
 
-  search(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
+  search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
     return searchWorkspaceWith(db, this, workspaceId, query, limit, signal)
   }
 
-  candidates(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number) {
+  candidates(db: SearchDatabase, workspaceId: string, query: string, limit?: number) {
     return searchWorkspaceCandidatesWith(db, this, workspaceId, query, limit)
   }
 
-  hits(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
+  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
     return searchWorkspaceHitsWith(db, this, workspaceId, query, limit, signal)
   }
 
@@ -164,7 +170,7 @@ export class SearchCache implements SearchIndex {
    * so a pull no longer forces the next search to rebuild the whole index on
    * the main thread. Without a built index there is nothing to keep current.
    */
-  async refresh(workspaceId: string, pageIds: Iterable<string>, db: NotebookRendererDatabase) {
+  async refresh(workspaceId: string, pageIds: Iterable<string>, db: SearchDatabase) {
     const ids = [...new Set(pageIds)]
     if (!ids.length || (!this.cache.has(workspaceId) && !this.pending.has(workspaceId))) return
     if (ids.length > SEARCH_REFRESH_LIMIT) {
@@ -240,7 +246,7 @@ export class SearchCache implements SearchIndex {
     this.generations.clear()
   }
 
-  async get(workspaceId: string, db: NotebookRendererDatabase): Promise<SearchCacheEntry> {
+  async get(workspaceId: string, db: SearchDatabase): Promise<SearchCacheEntry> {
     const pending = this.pending.get(workspaceId)
     if (pending) return pending
     const cached = this.cache.get(workspaceId)
@@ -250,7 +256,9 @@ export class SearchCache implements SearchIndex {
     build = (async () => {
       const pages = (await db.pages.where('workspaceId').equals(workspaceId).toArray()).filter((page) => !page.deletedAt)
       const pageIds = new Set(pages.map((page) => page.id))
-      const documents = (await db.documents.toArray()).filter((document) => pageIds.has(document.pageId))
+      const documents = pageIds.size
+        ? (await db.documents.bulkGet([...pageIds])).filter((document): document is PageDocument => Boolean(document))
+        : []
       const haystackByPage = new Map<string, string>()
       for (let offset = 0; offset < documents.length; offset += SEARCH_INDEX_CHUNK_SIZE) {
         for (const document of documents.slice(offset, offset + SEARCH_INDEX_CHUNK_SIZE)) {
@@ -296,7 +304,7 @@ export class SearchCache implements SearchIndex {
  * `signal` stops a superseded query (the user kept typing or deleting) at the
  * next chunk instead of letting every stale full scan run to completion.
  */
-export async function searchWorkspaceWith(db: NotebookRendererDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 50, signal?: AbortSignal): Promise<Page[]> {
+export async function searchWorkspaceWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 50, signal?: AbortSignal): Promise<Page[]> {
   const { pages, haystackByPage, index } = await searchIndex.get(workspaceId, db)
   signal?.throwIfAborted()
   // A Chinese phrase yields both a full token and overlapping CJK bigrams.
@@ -322,8 +330,14 @@ export async function searchWorkspaceWith(db: NotebookRendererDatabase, searchIn
     })
     .map((page) => page.id)
   const strictIds = index.search(query, { prefix: true, fuzzy: 0.15, combineWith: 'AND' }).map((result) => String(result.id))
-  const fallbackIds = index.search(query, { prefix: true, fuzzy: 0.15 }).map((result) => String(result.id))
-  const ids = [...new Set([...exactIds, ...strictIds, ...fallbackIds])].slice(0, limit)
+  const combined = new Set([...exactIds, ...strictIds])
+  if (combined.size < limit) {
+    for (const result of index.search(query, { prefix: true, fuzzy: 0.15 })) {
+      combined.add(String(result.id))
+      if (combined.size >= limit) break
+    }
+  }
+  const ids = [...combined].slice(0, limit)
   const byId = new Map(pages.map((page) => [page.id, page]))
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
@@ -334,7 +348,7 @@ export async function searchWorkspaceWith(db: NotebookRendererDatabase, searchIn
  * O(page count) exact-substring pass. Callers must verify the small result
  * set before presenting an exact semantic such as an unlinked mention.
  */
-export async function searchWorkspaceCandidatesWith(db: NotebookRendererDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 200): Promise<Page[]> {
+export async function searchWorkspaceCandidatesWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 200): Promise<Page[]> {
   const { pages, index } = await searchIndex.get(workspaceId, db)
   const strictIds = index.search(query, { prefix: true, fuzzy: false, combineWith: 'AND' }).map((result) => String(result.id))
   const fallbackIds = strictIds.length
@@ -415,7 +429,7 @@ export function searchSnippet(text: string, terms: string[], radius = 48) {
 }
 
 /** Ranked full-text hits with highlighted excerpts. */
-export async function searchWorkspaceHitsWith(db: NotebookRendererDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 30, signal?: AbortSignal): Promise<SearchHit[]> {
+export async function searchWorkspaceHitsWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 30, signal?: AbortSignal): Promise<SearchHit[]> {
   const terms = searchQueryTerms(query)
   if (!terms.length) return []
   const pages = await searchWorkspaceWith(db, searchIndex, workspaceId, terms.join(' '), limit, signal)

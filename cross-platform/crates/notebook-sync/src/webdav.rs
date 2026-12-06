@@ -293,12 +293,33 @@ pub fn safe_remote_path(value: &str) -> DavResult<String> {
 
 pub fn validated_base_url(value: &str) -> DavResult<url::Url> {
     let base = url::Url::parse(value.trim()).map_err(|_| DavError::new("WebDAV 服务器地址不正确"))?;
+    if !base.username().is_empty() || base.password().is_some() {
+        return Err(DavError::new("WebDAV 服务器地址不能包含用户名或密码"));
+    }
+    if base.query().is_some() || base.fragment().is_some() {
+        return Err(DavError::new("WebDAV 服务器地址不能包含查询参数或锚点"));
+    }
+    let host = base.host_str().unwrap_or("").to_ascii_lowercase();
+    if host.is_empty() {
+        return Err(DavError::new("WebDAV 服务器地址缺少主机名"));
+    }
+    if host == "metadata.google.internal" || host.ends_with(".metadata.google.internal") {
+        return Err(DavError::new("不允许连接到该主机地址"));
+    }
+    if let Ok(ip) = host.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>() {
+        let is_link_local = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80 || v6.is_unspecified(),
+        };
+        if is_link_local {
+            return Err(DavError::new("不允许连接到链路本地或保留地址"));
+        }
+    }
     if base.scheme() == "https" {
         return Ok(base);
     }
     // HTTP is only useful for a local development/test endpoint. Requiring TLS
     // everywhere else keeps the app password and journal off clear-text links.
-    let host = base.host_str().unwrap_or("").to_ascii_lowercase();
     if base.scheme() == "http" && matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
         return Ok(base);
     }
@@ -480,7 +501,7 @@ impl Dav {
 
     /// GET returning the body and the response ETag.
     pub async fn get(&self, path: &str, limit: usize) -> DavResult<(Vec<u8>, Option<String>)> {
-        let response = self.send(Method::GET, self.url(path, false), None, None, None).await?;
+        let mut response = self.send(Method::GET, self.url(path, false), None, None, None).await?;
         if !response.status().is_success() {
             return Err(DavError::http(response.status()));
         }
@@ -488,8 +509,14 @@ impl Dav {
             return Err(DavError::new("远端文件超过大小上限"));
         }
         let etag = response.headers().get(reqwest::header::ETAG).and_then(|value| value.to_str().ok()).map(str::to_string);
-        let bytes = response.bytes().await.map_err(|error| DavError::new(describe_reqwest(&reqwest_error_text(&error.without_url()), false)))?;
-        Ok((bytes.to_vec(), etag))
+        let mut bytes = Vec::with_capacity(response.content_length().map(|n| (n as usize).min(limit)).unwrap_or(0));
+        while let Some(chunk) = response.chunk().await.map_err(|error| DavError::new(describe_reqwest(&reqwest_error_text(&error.without_url()), false)))? {
+            if bytes.len().saturating_add(chunk.len()) > limit {
+                return Err(DavError::new("远端文件超过大小上限"));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((bytes, etag))
     }
 
     pub async fn get_text(&self, path: &str, limit: usize) -> DavResult<(String, Option<String>)> {
@@ -507,11 +534,22 @@ impl Dav {
     }
 
     pub async fn list(&self, path: &str) -> DavResult<Vec<DavItem>> {
-        let response = self.send(Method::from_bytes(b"PROPFIND").unwrap(), self.url(path, true), Some("1"), Some(PROPFIND_BODY.as_bytes().to_vec()), Some("application/xml; charset=utf-8")).await?;
+        const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
+        let mut response = self.send(Method::from_bytes(b"PROPFIND").unwrap(), self.url(path, true), Some("1"), Some(PROPFIND_BODY.as_bytes().to_vec()), Some("application/xml; charset=utf-8")).await?;
         if !response.status().is_success() {
             return Err(DavError::http(response.status()));
         }
-        let text = response.text().await.map_err(|error| DavError::new(describe_reqwest(&reqwest_error_text(&error.without_url()), false)))?;
+        if response.content_length().is_some_and(|length| length as usize > MAX_LIST_BYTES) {
+            return Err(DavError::new("WebDAV 目录响应超过大小上限"));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| DavError::new(describe_reqwest(&reqwest_error_text(&error.without_url()), false)))? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_LIST_BYTES {
+                return Err(DavError::new("WebDAV 目录响应超过大小上限"));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&bytes);
         parse_multistatus(&text)
     }
 }

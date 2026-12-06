@@ -114,8 +114,32 @@ pub(crate) async fn webdav_push(app: AppHandle, settings: webdav::Connection, de
     // Large first uploads carry many objects; allow time per object.
     let deadline = (WEBDAV_DEADLINE + Duration::from_secs(5 * object_count as u64)).min(Duration::from_secs(900));
     webdav_operation(&app, "webdav-push", &request_id, deadline, move |r: &webdav::PushResult| format!("{} entries · {object_count} objects", r.count), async move {
-        for (hash, data) in decoded {
-            webdav::put_object(&http, &settings, &hash, data).await?;
+        if !decoded.is_empty() {
+            const MAX_CONCURRENT_UPLOADS: usize = 4;
+            let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_UPLOADS));
+            let mut set = tokio::task::JoinSet::new();
+            for (hash, data) in decoded {
+                let permit = semaphore.clone().acquire_owned().await.map_err(|_| webdav::DavError::new("上传任务已取消"))?;
+                let http = http.clone();
+                let settings = settings.clone();
+                set.spawn(async move {
+                    let _permit = permit;
+                    webdav::put_object(&http, &settings, &hash, data).await
+                });
+            }
+            while let Some(result) = set.join_next().await {
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        set.abort_all();
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        set.abort_all();
+                        return Err(webdav::DavError::new(format!("上传对象失败：{error}")));
+                    }
+                }
+            }
         }
         webdav::append_journal(&http, &settings, &device_id, entries, floor).await
     })

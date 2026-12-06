@@ -966,7 +966,48 @@ test('applies an AI delete as a recoverable trash move with history and a tombst
   }])
   expect(await repository.getPage(original.id)).toMatchObject({ deletedAt })
   expect((await repository.listRevisions(original.id)).some((revision) => revision.document.markdown === 'recoverable')).toBe(true)
-  expect((await repository.listOutbox(original.workspaceId)).some((item) => item.entityType === 'page' && item.entityId === original.id && item.operation === 'delete')).toBe(true)
+  expect((await repository.listOutbox(original.workspaceId)).some((item) => item.entityType === 'page' && item.entityId === original.id && item.operation === 'upsert' && item.payload.deletedAt === deletedAt)).toBe(true)
+})
+
+test('applies notebook and section container reorganizations while keeping trashed pages recoverable', async () => {
+  const repository = makeRepository()
+  const now = '2026-07-26T00:00:00.000Z'
+  await repository.saveNotebook({ id: 'nb-old', workspaceId: 'workspace-1', name: 'Old', emoji: '📒', sortOrder: 0, createdAt: now, updatedAt: now })
+  await repository.saveSection({ id: 'sec-old', notebookId: 'nb-old', name: 'Old Section', color: '#7c3aed', sortOrder: 0, createdAt: now, updatedAt: now })
+  const duplicate = { ...page('dup-page', 'Duplicate'), sectionId: 'sec-old' }
+  await repository.savePage(duplicate, { pageId: duplicate.id, schemaVersion: 3, markdown: 'dup body', tiptapJson: { type: 'doc', content: [] }, updatedAt: duplicate.updatedAt })
+  const deletedAt = '2026-07-26T01:00:00.000Z'
+  const proposal = {
+    id: 'proposal-container',
+    workspaceId: duplicate.workspaceId,
+    title: 'Reorganize containers',
+    source: 'external-ai',
+    status: 'pending' as const,
+    createdAt: deletedAt,
+    changes: [{
+      id: 'trash-dup',
+      type: 'delete-page' as const,
+      before: { pageId: duplicate.id, title: duplicate.title, markdown: 'dup body', sectionId: 'sec-old', updatedAt: duplicate.updatedAt },
+      after: { pageId: duplicate.id, title: duplicate.title, markdown: 'dup body', sectionId: 'sec-old', deletedAt, updatedAt: deletedAt },
+    }],
+  }
+  await repository.saveAutomationProposal(proposal)
+  await repository.applyAutomationProposal(
+    proposal.id,
+    [{ page: { ...duplicate, deletedAt, updatedAt: deletedAt, syncStatus: 'pending' }, previousPageId: duplicate.id, delete: true }],
+    ['trash-dup'],
+    {
+      notebooksToSave: [{ id: 'nb-new', workspaceId: 'workspace-1', name: 'Work', emoji: '💼', sortOrder: 0, createdAt: deletedAt, updatedAt: deletedAt }],
+      sectionsToSave: [{ id: 'sec-new', notebookId: 'nb-new', name: 'Projects', color: '#7c3aed', sortOrder: 0, createdAt: deletedAt, updatedAt: deletedAt }],
+      sectionsToDelete: [{ sectionId: 'sec-old', fallbackSectionId: 'sec-new' }],
+      notebooksToDelete: ['nb-old'],
+      deletedAt,
+      deviceId: 'test-device',
+    },
+  )
+  expect((await repository.listNotebooks('workspace-1')).map((item) => item.id)).toEqual(['nb-new'])
+  expect((await repository.listSections('nb-new')).map((item) => item.id)).toEqual(['sec-new'])
+  expect(await repository.getPage(duplicate.id)).toMatchObject({ deletedAt, sectionId: 'sec-new' })
 })
 
 test('resets every page to one current-content baseline revision', async () => {

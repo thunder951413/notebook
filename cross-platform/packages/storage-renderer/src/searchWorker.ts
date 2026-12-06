@@ -1,6 +1,17 @@
-import type { Page } from '@notebook/domain'
-import { NotebookRendererDatabase } from './database'
-import { SearchCache, type SearchHit, type SearchIndex } from './search'
+import Dexie, { type EntityTable } from 'dexie'
+import type { Page, PageDocument } from '@notebook/domain'
+import type { NotebookRendererDatabase } from './database'
+import { SearchCache, type SearchDatabase, type SearchHit, type SearchIndex } from './search'
+
+async function openSearchDatabase(dbName: string): Promise<SearchDatabase & { close(): void }> {
+  const raw = new Dexie(dbName)
+  await raw.open()
+  return {
+    pages: raw.table('pages') as EntityTable<Page, 'id'>,
+    documents: raw.table('documents') as EntityTable<PageDocument, 'pageId'>,
+    close: () => raw.close(),
+  }
+}
 
 type Query = { id: number; workspaceId: string; query: string; limit?: number }
 export type SearchWorkerRequest =
@@ -143,7 +154,7 @@ export class WorkerSearchIndex implements SearchIndex {
  */
 export function createSearchWorkerHandler(reply: (message: SearchWorkerResponse) => void) {
   const cache = new SearchCache()
-  let db: NotebookRendererDatabase | undefined
+  let db: (SearchDatabase & { close(): void }) | undefined
   let closed = false
   let queue = Promise.resolve()
   const controllers = new Map<number, AbortController>()
@@ -211,7 +222,7 @@ export function createSearchWorkerHandler(reply: (message: SearchWorkerResponse)
       if (message.type === 'init') {
         closed = false
         db?.close()
-        db = new NotebookRendererDatabase(message.dbName)
+        db = await openSearchDatabase(message.dbName)
         return
       }
       if (closed) return

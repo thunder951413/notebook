@@ -204,13 +204,50 @@ export interface AutomationProposalPageState {
   pageId: UUID
   title: string
   markdown: string
+  kind?: PageKind
   sectionId?: UUID
   parentPageId?: UUID
   sortOrder?: number
+  notebookRootSectionId?: UUID
   /** A delete proposal is staged as a recoverable move to trash. */
   deletedAt?: IsoDate
   updatedAt: IsoDate
 }
+
+export interface AutomationProposalNotebookState {
+  notebookId: UUID
+  name: string
+  emoji?: string
+  color?: string
+  sortOrder: number
+  deletedAt?: IsoDate
+  updatedAt: IsoDate
+}
+
+export interface AutomationProposalSectionState {
+  sectionId: UUID
+  notebookId: UUID
+  name: string
+  color?: string
+  sortOrder: number
+  fallbackSectionId?: UUID
+  deletedAt?: IsoDate
+  updatedAt: IsoDate
+}
+
+export type AutomationProposalContainerChange =
+  | {
+      id: UUID
+      type: 'create-notebook' | 'update-notebook' | 'delete-notebook'
+      before?: AutomationProposalNotebookState
+      after: AutomationProposalNotebookState
+    }
+  | {
+      id: UUID
+      type: 'create-section' | 'update-section' | 'delete-section'
+      before?: AutomationProposalSectionState
+      after: AutomationProposalSectionState
+    }
 
 export interface AutomationProposalChange {
   id: UUID
@@ -227,6 +264,7 @@ export interface AutomationProposal {
   source: string
   status: 'pending' | 'applied' | 'rejected' | 'stale'
   changes: AutomationProposalChange[]
+  containerChanges?: AutomationProposalContainerChange[]
   /** Persisted review decisions make partial approval auditable. */
   acceptedChangeIds?: UUID[]
   rejectedChangeIds?: UUID[]

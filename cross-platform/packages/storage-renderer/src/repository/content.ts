@@ -54,6 +54,18 @@ export class ContentRepository extends RepositoryCore {
     return { items: page, nextCursor: safeOffset + limit < items.length ? String(safeOffset + limit) : undefined }
   }
 
+  private editorCacheIndex: Map<string, { byteSize: number; accessedAt: string }> | undefined
+
+  private async ensureEditorCacheIndex() {
+    if (this.editorCacheIndex) return this.editorCacheIndex
+    const index = new Map<string, { byteSize: number; accessedAt: string }>()
+    await this.db.editorCaches.orderBy('accessedAt').each((item) => {
+      index.set(item.pageId, { byteSize: item.byteSize, accessedAt: item.accessedAt })
+    })
+    this.editorCacheIndex = index
+    return index
+  }
+
   getPage(id: UUID) { return this.db.pages.get(id) }
   getPageDocument(pageId: UUID) { return this.db.documents.get(pageId) }
   async getEditorCache(pageId: UUID, sourceVersion: string) {
@@ -61,25 +73,32 @@ export class ContentRepository extends RepositoryCore {
     if (!cached) return undefined
     if (cached.sourceVersion !== sourceVersion) {
       await this.db.editorCaches.delete(pageId)
+      this.editorCacheIndex?.delete(pageId)
       return undefined
     }
-    void this.db.editorCaches.update(pageId, { accessedAt: new Date().toISOString() })
+    const accessedAt = new Date().toISOString()
+    if (this.editorCacheIndex) {
+      const existing = this.editorCacheIndex.get(pageId)
+      if (existing) existing.accessedAt = accessedAt
+    }
+    void this.db.editorCaches.update(pageId, { accessedAt })
     return cached.tiptapJson
   }
   async saveEditorCache(pageId: UUID, sourceVersion: string, tiptapJson: Record<string, unknown>) {
     const byteSize = new Blob([JSON.stringify(tiptapJson)]).size
-    await this.db.editorCaches.put({ pageId, sourceVersion, tiptapJson, byteSize, accessedAt: new Date().toISOString() })
-    const entries: Array<{ pageId: string; byteSize: number; accessedAt: string }> = []
+    const accessedAt = new Date().toISOString()
+    await this.db.editorCaches.put({ pageId, sourceVersion, tiptapJson, byteSize, accessedAt })
+    const index = await this.ensureEditorCacheIndex()
+    index.set(pageId, { byteSize, accessedAt })
     let total = 0
-    await this.db.editorCaches.orderBy('accessedAt').each((item) => {
-      entries.push({ pageId: item.pageId, byteSize: item.byteSize, accessedAt: item.accessedAt })
-      total += item.byteSize
-    })
+    for (const item of index.values()) total += item.byteSize
     if (total <= MAX_EDITOR_CACHE_BYTES) return
+    const ordered = [...index.entries()].sort((a, b) => a[1].accessedAt.localeCompare(b[1].accessedAt))
     const expired: string[] = []
-    for (const item of entries) {
+    for (const [id, item] of ordered) {
       if (total <= MAX_EDITOR_CACHE_BYTES) break
-      expired.push(item.pageId)
+      expired.push(id)
+      index.delete(id)
       total -= item.byteSize
     }
     if (expired.length) await this.db.editorCaches.bulkDelete(expired)
@@ -172,6 +191,7 @@ export class ContentRepository extends RepositoryCore {
       const copiedDocument = document ? {
         ...document,
         pageId: newPageId,
+        markdown: document.markdown ? remapAssetReferences(document.markdown, assetIds) as string : document.markdown,
         tiptapJson: remapAssetReferences(document.tiptapJson, assetIds) as Record<string, unknown>,
         updatedAt: createdAt,
       } : undefined
