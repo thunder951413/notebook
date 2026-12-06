@@ -46,4 +46,10 @@ describe('webdav QR payload', () => {
     expect(() => buildWebdavQrPayload(settings, '')).toThrow(/应用密码/)
     expect(() => buildWebdavQrPayload({ ...settings, remotePath: '' }, 'app-password')).toThrow(/远端同步目录/)
   })
+
+  test('forwards experimental v5Mode to Android QR payload only when active', () => {
+    expect(buildWebdavQrPayload({ ...settings, v5Mode: 'off' }, 'app-password')).not.toHaveProperty('v5Mode')
+    expect(buildWebdavQrPayload({ ...settings, v5Mode: 'dual-write' }, 'app-password')).toMatchObject({ v5Mode: 'dual-write' })
+    expect(buildWebdavQrPayload({ ...settings, v5Mode: 'read-only' }, 'app-password')).toMatchObject({ v5Mode: 'read-only' })
+  })
 })

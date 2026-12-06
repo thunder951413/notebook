@@ -20,6 +20,8 @@ export interface WebdavQrPayload {
   remotePath: string
   /** 可选：仅用于隐私笔记加密（同步密码），与 WebDAV 认证无关。 */
   syncPassword?: string
+  /** 可选：开启 WebDAV v5 阶段 C 灰度演练时随二维码同步给移动端。 */
+  v5Mode?: 'read-only' | 'dual-write'
 }
 
 export function buildWebdavQrPayload(settings: WebdavSettings, appPassword: string, syncPassword = ''): WebdavQrPayload {
@@ -38,6 +40,7 @@ export function buildWebdavQrPayload(settings: WebdavSettings, appPassword: stri
     appPassword: appPassword.trim(),
     remotePath,
     ...(syncPassword.trim() ? { syncPassword: syncPassword.trim() } : {}),
+    ...(settings.v5Mode && settings.v5Mode !== 'off' ? { v5Mode: settings.v5Mode } : {}),
   }
 }
 
