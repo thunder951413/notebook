@@ -4,7 +4,7 @@ import type { NotebookSummary, PageSummary } from '../model'
 import { flattenPageTree } from '../pageTree'
 import { importSummary, textImportKind, TEXT_IMPORT_MAX_BYTES, type TextImportSkip } from '../data/textImport'
 import type { ImportFile } from '../data/transfer'
-import { closeOnEscape } from './dialogKeys'
+import { ModalDialog } from './ModalDialog'
 
 export interface ImportTarget { sectionId: string; parentPageId?: string }
 
@@ -60,8 +60,7 @@ export function ImportDialog({ files, pages, notebooks, initialTarget, onClose, 
       setBusy(false)
     }
   }
-  return <div className="settings-backdrop" role="presentation">
-    <section className="settings-dialog create-item-dialog import-dialog" role="dialog" aria-modal="true" aria-label="导入笔记" onKeyDown={closeOnEscape(onClose)}>
+  return <ModalDialog label="导入笔记" onClose={onClose} dialogClassName="settings-dialog create-item-dialog import-dialog">
       <div><h2>导入笔记</h2><Button appearance="subtle" onClick={onClose}>{result ? '完成' : '取消'}</Button></div>
       <ul className="import-file-list" aria-label="要导入的文件">
         {rows.map(({ file, problem }) => <li key={file.name} className={problem ? 'skipped' : undefined}>
@@ -71,7 +70,7 @@ export function ImportDialog({ files, pages, notebooks, initialTarget, onClose, 
       </ul>
       {!result && <>
         <label className="dialog-field"><span>导入到</span>
-          <select aria-label="导入到" value={targetKey} onChange={(event) => setTargetKey(event.currentTarget.value)}>
+          <select autoFocus aria-label="导入到" value={targetKey} onChange={(event) => setTargetKey(event.currentTarget.value)}>
             {targets.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
           </select>
         </label>
@@ -80,6 +79,5 @@ export function ImportDialog({ files, pages, notebooks, initialTarget, onClose, 
       {result && <p role="status">{result}</p>}
       {error && <p role="alert">{error}</p>}
       {!result && <Button appearance="primary" disabled={!importable.length || !targetKey || busy} onClick={() => void submit()}>{busy ? '正在导入…' : `导入 ${importable.length} 个文件`}</Button>}
-    </section>
-  </div>
+    </ModalDialog>
 }

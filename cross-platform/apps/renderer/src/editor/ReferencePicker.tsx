@@ -233,7 +233,7 @@ export function ReferencePicker({
     }
   }
 
-  return <div className="settings-backdrop reference-picker-backdrop" role="presentation">
+  return <div className="settings-backdrop reference-picker-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section className="settings-dialog reference-picker" role="dialog" aria-modal="true" aria-label="插入双链" onKeyDown={closeOnEscape(onClose)}>
       <header><div><h2>插入双链</h2><p>可链接或嵌入整篇、单个内容块、连续内容；动态显示会随原文更新。</p></div><Button appearance="subtle" onClick={onClose}>取消</Button></header>
       <div className="reference-picker-options">
@@ -287,6 +287,6 @@ export function ReferencePicker({
           <span>完整内容</span>
         </header>
         <div>{candidatePreview.candidate.fullContent}</div>
-      </aside>, window.document.body)}
+      </aside>, window.document.querySelector<HTMLElement>('.app-shell') ?? window.document.body)}
   </div>
 }

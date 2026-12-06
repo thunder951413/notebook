@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@fluentui/react-components'
+import { useDialogFocus } from './ModalDialog'
 
 export interface ConfirmOptions {
   title: string
@@ -49,7 +50,9 @@ export function ConfirmDialogHost() {
       listeners.delete(listener)
     }
   }, [])
+  const dialogRef = useRef<HTMLElement>(null)
   const request = queue[0]
+  useDialogFocus(dialogRef, Boolean(request))
   useEffect(() => {
     if (!request) return
     // Capture phase: Escape must answer the confirm before other dialogs see it.
@@ -63,22 +66,24 @@ export function ConfirmDialogHost() {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [request])
   if (!request) return null
-  return <div className="settings-backdrop" role="presentation" onClick={() => settle(false)}>
+  return <div className="settings-backdrop confirm-backdrop" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) settle(false) }}>
     <section
+      ref={dialogRef}
       className="settings-dialog confirm-dialog"
       role="alertdialog"
       aria-modal="true"
       aria-label={request.title}
+      tabIndex={-1}
       onClick={(event) => event.stopPropagation()}
     >
       <h2>{request.title}</h2>
       {request.description && <p className="confirm-dialog-description">{request.description}</p>}
       <div className="confirm-dialog-actions">
-        <Button appearance="secondary" onClick={() => settle(false)}>{request.cancelLabel ?? '取消'}</Button>
+        <Button appearance="secondary" autoFocus={Boolean(request.destructive)} onClick={() => settle(false)}>{request.cancelLabel ?? '取消'}</Button>
         <Button
           appearance="primary"
           className={request.destructive ? 'destructive-button' : undefined}
-          autoFocus
+          autoFocus={!request.destructive}
           onClick={() => settle(true)}
         >
           {request.confirmLabel ?? '确定'}
