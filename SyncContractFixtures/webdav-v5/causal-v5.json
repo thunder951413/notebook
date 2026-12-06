@@ -1,0 +1,168 @@
+{
+  "deviceId": "11111111-2222-4333-8444-555555555555",
+  "entryHashCases": [
+    {
+      "name": "genesis entry hash is independent of seq, ts and key insertion order",
+      "variantA": {
+        "operationId": "op-genesis-001",
+        "deviceId": "11111111-2222-4333-8444-555555555555",
+        "type": "document",
+        "id": "page-001",
+        "op": "upsert",
+        "parent": null,
+        "payload": {
+          "title": "架构设计",
+          "markdown": "# 架构\n\n第一版正文\n",
+          "tags": [
+            "sync",
+            "v5"
+          ]
+        },
+        "objectHash": "97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb",
+        "seq": 1601,
+        "ts": "2026-12-05T08:01:00.000Z"
+      },
+      "variantB": {
+        "operationId": "op-genesis-001",
+        "deviceId": "11111111-2222-4333-8444-555555555555",
+        "type": "document",
+        "id": "page-001",
+        "op": "upsert",
+        "parent": null,
+        "payload": {
+          "tags": [
+            "sync",
+            "v5"
+          ],
+          "markdown": "# 架构\n\n第一版正文\n",
+          "title": "架构设计"
+        },
+        "objectHash": "97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb",
+        "seq": 1999,
+        "ts": "2026-12-06T12:30:00.000Z"
+      },
+      "expectedHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182"
+    },
+    {
+      "name": "descendant entry hash commits parent reference",
+      "variantA": {
+        "operationId": "op-child-a",
+        "deviceId": "11111111-2222-4333-8444-555555555555",
+        "type": "document",
+        "id": "page-001",
+        "op": "upsert",
+        "parent": {
+          "deviceId": "11111111-2222-4333-8444-555555555555",
+          "seq": 1601,
+          "segment": "devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl",
+          "entryHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182"
+        },
+        "payload": {
+          "markdown": "# 架构\n\n设备 A 的后继修改\n",
+          "title": "架构设计",
+          "tags": [
+            "sync",
+            "v5"
+          ]
+        },
+        "objectHash": null
+      },
+      "variantB": {
+        "operationId": "op-child-a",
+        "deviceId": "11111111-2222-4333-8444-555555555555",
+        "type": "document",
+        "id": "page-001",
+        "op": "upsert",
+        "parent": {
+          "deviceId": "11111111-2222-4333-8444-555555555555",
+          "seq": 1601,
+          "segment": "devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl",
+          "entryHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182"
+        },
+        "payload": {
+          "markdown": "# 架构\n\n设备 A 的后继修改\n",
+          "title": "架构设计",
+          "tags": [
+            "sync",
+            "v5"
+          ]
+        },
+        "objectHash": null
+      },
+      "expectedHash": "61f807d922b96adba137edf9ddc35c2e1e7108ec0fd2bf24a3c7da79d46da87c"
+    }
+  ],
+  "segmentCases": [
+    {
+      "name": "valid two-entry segment verifies hashes and bounds",
+      "firstSeq": 1601,
+      "lastSeq": 1630,
+      "text": "{\"seq\":1601,\"operationId\":\"op-genesis-001\",\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"ts\":\"2026-12-05T08:01:00.000Z\",\"type\":\"document\",\"id\":\"page-001\",\"op\":\"upsert\",\"parent\":null,\"entryHash\":\"3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182\",\"payload\":{\"title\":\"架构设计\",\"markdown\":\"# 架构\\n\\n第一版正文\\n\",\"tags\":[\"sync\",\"v5\"]},\"objectHash\":\"97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb\"}\n{\"seq\":1602,\"operationId\":\"op-child-a\",\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"ts\":\"2026-12-05T08:02:00.000Z\",\"type\":\"document\",\"id\":\"page-001\",\"op\":\"upsert\",\"parent\":{\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"seq\":1601,\"segment\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl\",\"entryHash\":\"3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182\"},\"entryHash\":\"61f807d922b96adba137edf9ddc35c2e1e7108ec0fd2bf24a3c7da79d46da87c\",\"payload\":{\"tags\":[\"sync\",\"v5\"],\"title\":\"架构设计\",\"markdown\":\"# 架构\\n\\n设备 A 的后继修改\\n\"}}\n",
+      "ok": true,
+      "expectedSeqs": [
+        1601,
+        1602
+      ]
+    },
+    {
+      "name": "tampered payload fails entryHash check",
+      "firstSeq": 1601,
+      "lastSeq": 1630,
+      "text": "{\"seq\":1601,\"operationId\":\"op-genesis-001\",\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"ts\":\"2026-12-05T08:01:00.000Z\",\"type\":\"document\",\"id\":\"page-001\",\"op\":\"upsert\",\"parent\":null,\"entryHash\":\"3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182\",\"payload\":{\"title\":\"被篡改\"},\"objectHash\":\"97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb\"}\n",
+      "ok": false
+    },
+    {
+      "name": "sequence outside declared segment range is rejected",
+      "firstSeq": 1605,
+      "lastSeq": 1630,
+      "text": "{\"seq\":1601,\"operationId\":\"op-genesis-001\",\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"ts\":\"2026-12-05T08:01:00.000Z\",\"type\":\"document\",\"id\":\"page-001\",\"op\":\"upsert\",\"parent\":null,\"entryHash\":\"3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182\",\"payload\":{\"title\":\"架构设计\",\"markdown\":\"# 架构\\n\\n第一版正文\\n\",\"tags\":[\"sync\",\"v5\"]},\"objectHash\":\"97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb\"}\n",
+      "ok": false
+    }
+  ],
+  "causalCases": [
+    {
+      "name": "first write on empty local state fast-forwards",
+      "localHeadHash": null,
+      "incomingHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "incomingParentHash": null,
+      "knownAncestors": [],
+      "expected": "fast-forward"
+    },
+    {
+      "name": "re-delivery of identical entryHash is idempotent",
+      "localHeadHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "incomingHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "incomingParentHash": null,
+      "knownAncestors": [],
+      "expected": "idempotent"
+    },
+    {
+      "name": "direct child of local head fast-forwards",
+      "localHeadHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "incomingHash": "61f807d922b96adba137edf9ddc35c2e1e7108ec0fd2bf24a3c7da79d46da87c",
+      "incomingParentHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "knownAncestors": [],
+      "expected": "fast-forward"
+    },
+    {
+      "name": "already-consumed ancestor is ignored without conflict",
+      "localHeadHash": "61f807d922b96adba137edf9ddc35c2e1e7108ec0fd2bf24a3c7da79d46da87c",
+      "incomingHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "incomingParentHash": null,
+      "knownAncestors": [
+        "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182"
+      ],
+      "expected": "ancestor-or-known"
+    },
+    {
+      "name": "sibling branch sharing same parent triggers true concurrent conflict",
+      "localHeadHash": "61f807d922b96adba137edf9ddc35c2e1e7108ec0fd2bf24a3c7da79d46da87c",
+      "incomingHash": "f93244c19ee8c246d770f9e7ccb294afe98e1b8b93985eb9c4b5322f3e28c47f",
+      "incomingParentHash": "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182",
+      "knownAncestors": [
+        "3fd3703cff362ec591a26388cdfbc3d0232f42b54fdc6a277f35ea0d81681182"
+      ],
+      "expected": "concurrent-conflict"
+    }
+  ]
+}

@@ -1,0 +1,165 @@
+{
+  "head": {
+    "schemaVersion": 5,
+    "deviceId": "11111111-2222-4333-8444-555555555555",
+    "generation": 3,
+    "lastSeq": 1660,
+    "updatedAt": "2026-12-05T08:00:00.000Z",
+    "snapshot": {
+      "lastSeq": 1600,
+      "path": "devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz",
+      "sha256": "e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140",
+      "byteSize": 123456
+    },
+    "segments": [
+      {
+        "firstSeq": 1601,
+        "lastSeq": 1630,
+        "path": "devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl",
+        "sha256": "455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419",
+        "byteSize": 24576
+      },
+      {
+        "firstSeq": 1631,
+        "lastSeq": 1660,
+        "path": "devices/11111111-2222-4333-8444-555555555555/segments/3-1631-1660-fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9.jsonl",
+        "sha256": "fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9",
+        "byteSize": 21102
+      }
+    ]
+  },
+  "pullCases": [
+    {
+      "name": "matching strong ETag skips head and segment downloads completely",
+      "knownSeq": 1660,
+      "cachedEtag": "\"etag-1660\"",
+      "listedEtag": "etag-1660",
+      "expected": {
+        "skipHeadFetch": true,
+        "resetCursor": false,
+        "downloadSnapshotLastSeq": null,
+        "downloadSegmentFirstSeqs": []
+      }
+    },
+    {
+      "name": "weak ETag never skips head validation",
+      "knownSeq": 1660,
+      "cachedEtag": "W/\"etag-1660\"",
+      "listedEtag": "W/\"etag-1660\"",
+      "expected": {
+        "skipHeadFetch": false,
+        "resetCursor": false,
+        "downloadSnapshotLastSeq": null,
+        "downloadSegmentFirstSeqs": []
+      }
+    },
+    {
+      "name": "new or lagging device behind snapshot downloads snapshot plus post-snapshot segments",
+      "knownSeq": 1200,
+      "cachedEtag": null,
+      "listedEtag": "\"etag-1660\"",
+      "expected": {
+        "skipHeadFetch": false,
+        "resetCursor": false,
+        "downloadSnapshotLastSeq": 1600,
+        "downloadSegmentFirstSeqs": [
+          1601,
+          1631
+        ]
+      }
+    },
+    {
+      "name": "incremental pull fetches only segments newer than cursor (orphan uncommitted segment 1661..1670 stays invisible)",
+      "knownSeq": 1630,
+      "cachedEtag": "\"etag-1630\"",
+      "listedEtag": "\"etag-1660\"",
+      "expected": {
+        "skipHeadFetch": false,
+        "resetCursor": false,
+        "downloadSnapshotLastSeq": null,
+        "downloadSegmentFirstSeqs": [
+          1631
+        ]
+      }
+    },
+    {
+      "name": "cursor ahead of rebuilt remote head resets cursor and restores from snapshot",
+      "knownSeq": 2000,
+      "cachedEtag": null,
+      "listedEtag": null,
+      "expected": {
+        "skipHeadFetch": false,
+        "resetCursor": true,
+        "downloadSnapshotLastSeq": 1600,
+        "downloadSegmentFirstSeqs": [
+          1601,
+          1631
+        ]
+      }
+    }
+  ],
+  "snapshotTriggerCases": [
+    {
+      "name": "2 small segments stay below compaction threshold",
+      "segmentCount": 2,
+      "segmentByteSize": 32768,
+      "serializedHeadBytes": 1200,
+      "expected": false
+    },
+    {
+      "name": "64 active segments trigger snapshot",
+      "segmentCount": 64,
+      "segmentByteSize": 4096,
+      "serializedHeadBytes": 12000,
+      "expected": true
+    },
+    {
+      "name": "8 MiB total segment bytes trigger snapshot",
+      "segmentCount": 8,
+      "segmentByteSize": 1048576,
+      "serializedHeadBytes": 2400,
+      "expected": true
+    },
+    {
+      "name": "128 KiB head size triggers snapshot",
+      "segmentCount": 10,
+      "segmentByteSize": 4096,
+      "serializedHeadBytes": 131072,
+      "expected": true
+    }
+  ],
+  "migrationGateCases": [
+    {
+      "name": "v4 client may write while writeProtocol is 4",
+      "manifest": {
+        "readProtocol": 5,
+        "writeProtocol": 4,
+        "updatedAt": "2026-12-05T08:00:00.000Z"
+      },
+      "clientSupportsV5Write": false,
+      "expectedCanWrite": true
+    },
+    {
+      "name": "v4 client is blocked from forking repository once writeProtocol switches to 5",
+      "manifest": {
+        "readProtocol": 5,
+        "writeProtocol": 5,
+        "migrationId": "mig-001",
+        "updatedAt": "2026-12-05T08:00:00.000Z"
+      },
+      "clientSupportsV5Write": false,
+      "expectedCanWrite": false
+    },
+    {
+      "name": "v5 client writes normally when writeProtocol is 5",
+      "manifest": {
+        "readProtocol": 5,
+        "writeProtocol": 5,
+        "migrationId": "mig-001",
+        "updatedAt": "2026-12-05T08:00:00.000Z"
+      },
+      "clientSupportsV5Write": true,
+      "expectedCanWrite": true
+    }
+  ]
+}

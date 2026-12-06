@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "name": "standard repository layout",
+      "root": "notebook_backup",
+      "deviceId": "11111111-2222-4333-8444-555555555555",
+      "generation": 3,
+      "firstSeq": 1601,
+      "lastSeq": 1660,
+      "snapshotLastSeq": 1600,
+      "segmentSha256": "455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419",
+      "snapshotSha256": "e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140",
+      "objectSha256": "97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb",
+      "quarantineFile": "corrupt-1601.jsonl",
+      "expected": {
+        "protocolPath": "notebook_backup/protocol.json",
+        "headPath": "notebook_backup/devices/11111111-2222-4333-8444-555555555555/head.json",
+        "segmentPath": "notebook_backup/devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1660-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl",
+        "snapshotPath": "notebook_backup/devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz",
+        "objectPath": "notebook_backup/objects/97/97523230b218b0c85f4d1fed0469d11889a0d38741aceeceebf5f9d850f84fdb",
+        "quarantinePath": "notebook_backup/quarantine/corrupt-1601.jsonl"
+      }
+    }
+  ]
+}

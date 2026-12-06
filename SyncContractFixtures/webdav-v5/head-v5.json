@@ -1,0 +1,39 @@
+{
+  "deviceId": "11111111-2222-4333-8444-555555555555",
+  "cases": [
+    {
+      "name": "valid head with snapshot and two ordered segments",
+      "text": "{\"schemaVersion\":5,\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"generation\":3,\"lastSeq\":1660,\"updatedAt\":\"2026-12-05T08:00:00.000Z\",\"snapshot\":{\"lastSeq\":1600,\"path\":\"devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz\",\"sha256\":\"e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140\",\"byteSize\":123456},\"segments\":[{\"firstSeq\":1601,\"lastSeq\":1630,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl\",\"sha256\":\"455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419\",\"byteSize\":24576},{\"firstSeq\":1631,\"lastSeq\":1660,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1631-1660-fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9.jsonl\",\"sha256\":\"fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9\",\"byteSize\":21102}]}",
+      "ok": true,
+      "expectedLastSeq": 1660,
+      "expectedSegmentCount": 2
+    },
+    {
+      "name": "valid genesis empty head",
+      "text": "{\"schemaVersion\":5,\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"generation\":1,\"lastSeq\":0,\"updatedAt\":\"2026-12-05T08:00:00.000Z\",\"segments\":[]}",
+      "ok": true,
+      "expectedLastSeq": 0,
+      "expectedSegmentCount": 0
+    },
+    {
+      "name": "reject wrong schemaVersion",
+      "text": "{\"schemaVersion\":4,\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"generation\":3,\"lastSeq\":1660,\"updatedAt\":\"2026-12-05T08:00:00.000Z\",\"snapshot\":{\"lastSeq\":1600,\"path\":\"devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz\",\"sha256\":\"e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140\",\"byteSize\":123456},\"segments\":[{\"firstSeq\":1601,\"lastSeq\":1630,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl\",\"sha256\":\"455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419\",\"byteSize\":24576},{\"firstSeq\":1631,\"lastSeq\":1660,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1631-1660-fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9.jsonl\",\"sha256\":\"fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9\",\"byteSize\":21102}]}",
+      "ok": false
+    },
+    {
+      "name": "reject wrong deviceId",
+      "text": "{\"schemaVersion\":5,\"deviceId\":\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\",\"generation\":3,\"lastSeq\":1660,\"updatedAt\":\"2026-12-05T08:00:00.000Z\",\"snapshot\":{\"lastSeq\":1600,\"path\":\"devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz\",\"sha256\":\"e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140\",\"byteSize\":123456},\"segments\":[{\"firstSeq\":1601,\"lastSeq\":1630,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl\",\"sha256\":\"455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419\",\"byteSize\":24576},{\"firstSeq\":1631,\"lastSeq\":1660,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1631-1660-fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9.jsonl\",\"sha256\":\"fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9\",\"byteSize\":21102}]}",
+      "ok": false
+    },
+    {
+      "name": "reject overlapping segment sequence ranges",
+      "text": "{\"schemaVersion\":5,\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"generation\":3,\"lastSeq\":1660,\"updatedAt\":\"2026-12-05T08:00:00.000Z\",\"snapshot\":{\"lastSeq\":1600,\"path\":\"devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz\",\"sha256\":\"e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140\",\"byteSize\":123456},\"segments\":[{\"firstSeq\":1601,\"lastSeq\":1630,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl\",\"sha256\":\"455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419\",\"byteSize\":24576},{\"firstSeq\":1630,\"lastSeq\":1660,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1631-1660-fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9.jsonl\",\"sha256\":\"fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9\",\"byteSize\":21102}]}",
+      "ok": false
+    },
+    {
+      "name": "reject mismatched head lastSeq vs segments tail",
+      "text": "{\"schemaVersion\":5,\"deviceId\":\"11111111-2222-4333-8444-555555555555\",\"generation\":3,\"lastSeq\":1699,\"updatedAt\":\"2026-12-05T08:00:00.000Z\",\"snapshot\":{\"lastSeq\":1600,\"path\":\"devices/11111111-2222-4333-8444-555555555555/snapshots/3-1600-e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140.jsonl.gz\",\"sha256\":\"e1d106bfff6dc341b3520bfe5140fb385ed03b825b7c34a4d0a59dc89f1de140\",\"byteSize\":123456},\"segments\":[{\"firstSeq\":1601,\"lastSeq\":1630,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1601-1630-455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419.jsonl\",\"sha256\":\"455d3e92132a111fc7521e8aa0ec058937b2847df31d898be18819a6404a6419\",\"byteSize\":24576},{\"firstSeq\":1631,\"lastSeq\":1660,\"path\":\"devices/11111111-2222-4333-8444-555555555555/segments/3-1631-1660-fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9.jsonl\",\"sha256\":\"fd31a98583ed8b755ace015f277da5932d8b499471503eb735884f175d5c00a9\",\"byteSize\":21102}]}",
+      "ok": false
+    }
+  ]
+}
