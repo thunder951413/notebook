@@ -5,10 +5,14 @@ name: Desktop (Tauri)
 #
 # Release contract read by apps/tauri/src-tauri/src/updater.rs:
 #   tag     desktop-v<version>
-#   assets  Notebook-macos-arm64.zip, Notebook-macos-arm64.zip.sha256
-#           Notebook-windows-x64-setup.exe, Notebook-windows-x64-setup.exe.sha256
-#           Notebook-linux-x64.AppImage, Notebook-linux-x64.AppImage.sha256
-#           Notebook-linux-x64.deb, Notebook-linux-x64.deb.sha256
+#   assets  Notebook-macos-arm64.zip, Notebook-macos-arm64.zip.sha256 (+ optional .sig)
+#           Notebook-windows-x64-setup.exe, Notebook-windows-x64-setup.exe.sha256 (+ optional .sig)
+#           Notebook-linux-x64.AppImage, Notebook-linux-x64.AppImage.sha256 (+ optional .sig)
+#           Notebook-linux-x64.deb, Notebook-linux-x64.deb.sha256 (+ optional .sig)
+#
+# Optional offline Ed25519 update signature configuration:
+#   Repository Variable: NOTEBOOK_UPDATE_PUBLIC_KEY  (64-char hex or base64 32-byte Ed25519 public key)
+#   Repository Secret:   NOTEBOOK_UPDATE_SIGNING_KEY (64-char hex or base64 32-byte Ed25519 private seed)
 
 permissions:
   contents: write
@@ -65,8 +69,13 @@ jobs:
           (cd apps/tauri/src-tauri && cargo test)
       - name: Build Notebook.app
         working-directory: cross-platform/apps/tauri
+        env:
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: pnpm exec tauri build --bundles app --config "{\"version\":\"$VERSION\"}"
-      - name: Package
+      - name: Package and sign checksums
+        env:
+          NOTEBOOK_UPDATE_SIGNING_KEY: ${{ secrets.NOTEBOOK_UPDATE_SIGNING_KEY }}
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         shell: bash
         run: |
           bundle="cross-platform/apps/tauri/src-tauri/target/release/bundle/macos/Notebook.app"
@@ -77,7 +86,37 @@ jobs:
           ditto -c -k --keepParent "$bundle" Notebook-macos-arm64.zip
           shasum -a 256 Notebook-macos-arm64.zip | awk '{print $1"  Notebook-macos-arm64.zip"}' > Notebook-macos-arm64.zip.sha256
           cat Notebook-macos-arm64.zip.sha256
+          if [ -n "${NOTEBOOK_UPDATE_SIGNING_KEY:-}" ]; then
+            python3 - Notebook-macos-arm64.zip.sha256 Notebook-macos-arm64.zip.sig <<'PY'
+          import base64, os, sys
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+          raw = os.environ["NOTEBOOK_UPDATE_SIGNING_KEY"].strip()
+          seed = bytes.fromhex(raw) if len(raw) == 64 and all(c in "0123456789abcdefABCDEF" for c in raw) else base64.b64decode(raw)
+          priv = Ed25519PrivateKey.from_private_bytes(seed)
+          expected_pk = os.environ.get("NOTEBOOK_UPDATE_PUBLIC_KEY", "").strip()
+          if expected_pk:
+              want = bytes.fromhex(expected_pk) if len(expected_pk) == 64 and all(c in "0123456789abcdefABCDEF" for c in expected_pk) else base64.b64decode(expected_pk)
+              actual = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+              if actual != want:
+                  raise SystemExit("NOTEBOOK_UPDATE_SIGNING_KEY does not match NOTEBOOK_UPDATE_PUBLIC_KEY")
+          digest = open(sys.argv[1], "r", encoding="utf-8").read().split()[0].lower().encode("ascii")
+          open(sys.argv[2], "w", encoding="utf-8").write(priv.sign(digest).hex() + "\n")
+          PY
+          fi
           (cd cross-platform/apps/tauri/dist-maps && zip -q -r "$GITHUB_WORKSPACE/Notebook-sourcemaps.zip" .)
+      - name: Keep macOS package (not published)
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notebook-macos-arm64
+          path: |
+            Notebook-macos-arm64.zip
+            Notebook-macos-arm64.zip.sha256
+            Notebook-macos-arm64.zip.sig
+            Notebook-sourcemaps.zip
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Stage GitHub Release (Draft)
         if: ${{ github.event_name == 'push' || inputs.publish }}
         env:
@@ -88,7 +127,9 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Notebook 桌面版 $VERSION" --notes "$notes" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
-          gh release upload "$TAG" Notebook-macos-arm64.zip Notebook-macos-arm64.zip.sha256 Notebook-sourcemaps.zip --repo "$GITHUB_REPOSITORY" --clobber
+          upload_files=(Notebook-macos-arm64.zip Notebook-macos-arm64.zip.sha256 Notebook-sourcemaps.zip)
+          if [ -f Notebook-macos-arm64.zip.sig ]; then upload_files+=(Notebook-macos-arm64.zip.sig); fi
+          gh release upload "$TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
     runs-on: windows-latest
@@ -124,14 +165,38 @@ jobs:
           (cd apps/tauri/src-tauri && cargo test)
       - name: Build installer
         working-directory: cross-platform/apps/tauri
+        env:
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: pnpm exec tauri build --bundles nsis --config "{\"version\":\"$VERSION\"}"
-      - name: Package
+      - name: Package and sign checksums
+        env:
+          NOTEBOOK_UPDATE_SIGNING_KEY: ${{ secrets.NOTEBOOK_UPDATE_SIGNING_KEY }}
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: |
           installer="$(ls cross-platform/apps/tauri/src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)"
           echo "Installer: $installer"
           cp "$installer" Notebook-windows-x64-setup.exe
           sha256sum Notebook-windows-x64-setup.exe | awk '{print $1"  Notebook-windows-x64-setup.exe"}' > Notebook-windows-x64-setup.exe.sha256
           cat Notebook-windows-x64-setup.exe.sha256
+          if [ -n "${NOTEBOOK_UPDATE_SIGNING_KEY:-}" ]; then
+            python -m pip install --quiet cryptography
+            python - Notebook-windows-x64-setup.exe.sha256 Notebook-windows-x64-setup.exe.sig <<'PY'
+          import base64, os, sys
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+          raw = os.environ["NOTEBOOK_UPDATE_SIGNING_KEY"].strip()
+          seed = bytes.fromhex(raw) if len(raw) == 64 and all(c in "0123456789abcdefABCDEF" for c in raw) else base64.b64decode(raw)
+          priv = Ed25519PrivateKey.from_private_bytes(seed)
+          expected_pk = os.environ.get("NOTEBOOK_UPDATE_PUBLIC_KEY", "").strip()
+          if expected_pk:
+              want = bytes.fromhex(expected_pk) if len(expected_pk) == 64 and all(c in "0123456789abcdefABCDEF" for c in expected_pk) else base64.b64decode(expected_pk)
+              actual = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+              if actual != want:
+                  raise SystemExit("NOTEBOOK_UPDATE_SIGNING_KEY does not match NOTEBOOK_UPDATE_PUBLIC_KEY")
+          digest = open(sys.argv[1], "r", encoding="utf-8").read().split()[0].lower().encode("ascii")
+          open(sys.argv[2], "w", encoding="utf-8").write(priv.sign(digest).hex() + "\n")
+          PY
+          fi
       - name: Keep the installer (not published)
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
         uses: actions/upload-artifact@v4
@@ -140,6 +205,8 @@ jobs:
           path: |
             Notebook-windows-x64-setup.exe
             Notebook-windows-x64-setup.exe.sha256
+            Notebook-windows-x64-setup.exe.sig
+          if-no-files-found: ignore
           retention-days: 3
       - name: Stage GitHub Release (Draft)
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -150,7 +217,9 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Notebook 桌面版 $VERSION" --notes "$notes" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
-          gh release upload "$TAG" Notebook-windows-x64-setup.exe Notebook-windows-x64-setup.exe.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          upload_files=(Notebook-windows-x64-setup.exe Notebook-windows-x64-setup.exe.sha256)
+          if [ -f Notebook-windows-x64-setup.exe.sig ]; then upload_files+=(Notebook-windows-x64-setup.exe.sig); fi
+          gh release upload "$TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   linux:
     runs-on: ubuntu-22.04
@@ -198,8 +267,13 @@ jobs:
           (cd apps/tauri/src-tauri && cargo test)
       - name: Build Linux AppImage and DEB
         working-directory: cross-platform/apps/tauri
+        env:
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: pnpm exec tauri build --bundles appimage,deb --config "{\"version\":\"$VERSION\"}"
-      - name: Package
+      - name: Package and sign checksums
+        env:
+          NOTEBOOK_UPDATE_SIGNING_KEY: ${{ secrets.NOTEBOOK_UPDATE_SIGNING_KEY }}
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         shell: bash
         run: |
           appimage="$(ls cross-platform/apps/tauri/src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)"
@@ -211,6 +285,25 @@ jobs:
           sha256sum Notebook-linux-x64.deb | awk '{print $1"  Notebook-linux-x64.deb"}' > Notebook-linux-x64.deb.sha256
           cat Notebook-linux-x64.AppImage.sha256
           cat Notebook-linux-x64.deb.sha256
+          if [ -n "${NOTEBOOK_UPDATE_SIGNING_KEY:-}" ]; then
+            python3 - Notebook-linux-x64.AppImage.sha256 Notebook-linux-x64.AppImage.sig Notebook-linux-x64.deb.sha256 Notebook-linux-x64.deb.sig <<'PY'
+          import base64, os, sys
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+          raw = os.environ["NOTEBOOK_UPDATE_SIGNING_KEY"].strip()
+          seed = bytes.fromhex(raw) if len(raw) == 64 and all(c in "0123456789abcdefABCDEF" for c in raw) else base64.b64decode(raw)
+          priv = Ed25519PrivateKey.from_private_bytes(seed)
+          expected_pk = os.environ.get("NOTEBOOK_UPDATE_PUBLIC_KEY", "").strip()
+          if expected_pk:
+              want = bytes.fromhex(expected_pk) if len(expected_pk) == 64 and all(c in "0123456789abcdefABCDEF" for c in expected_pk) else base64.b64decode(expected_pk)
+              actual = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+              if actual != want:
+                  raise SystemExit("NOTEBOOK_UPDATE_SIGNING_KEY does not match NOTEBOOK_UPDATE_PUBLIC_KEY")
+          for sha_path, sig_path in [(sys.argv[1], sys.argv[2]), (sys.argv[3], sys.argv[4])]:
+              digest = open(sha_path, "r", encoding="utf-8").read().split()[0].lower().encode("ascii")
+              open(sig_path, "w", encoding="utf-8").write(priv.sign(digest).hex() + "\n")
+          PY
+          fi
       - name: Keep Linux packages (not published)
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
         uses: actions/upload-artifact@v4
@@ -219,8 +312,11 @@ jobs:
           path: |
             Notebook-linux-x64.AppImage
             Notebook-linux-x64.AppImage.sha256
+            Notebook-linux-x64.AppImage.sig
             Notebook-linux-x64.deb
             Notebook-linux-x64.deb.sha256
+            Notebook-linux-x64.deb.sig
+          if-no-files-found: ignore
           retention-days: 3
       - name: Stage GitHub Release (Draft)
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -232,12 +328,15 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Notebook 桌面版 $VERSION" --notes "$notes" || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
-          gh release upload "$TAG" \
-            Notebook-linux-x64.AppImage \
-            Notebook-linux-x64.AppImage.sha256 \
-            Notebook-linux-x64.deb \
-            Notebook-linux-x64.deb.sha256 \
-            --repo "$GITHUB_REPOSITORY" --clobber
+          upload_files=(
+            Notebook-linux-x64.AppImage
+            Notebook-linux-x64.AppImage.sha256
+            Notebook-linux-x64.deb
+            Notebook-linux-x64.deb.sha256
+          )
+          if [ -f Notebook-linux-x64.AppImage.sig ]; then upload_files+=(Notebook-linux-x64.AppImage.sig); fi
+          if [ -f Notebook-linux-x64.deb.sig ]; then upload_files+=(Notebook-linux-x64.deb.sig); fi
+          gh release upload "$TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:
     needs: [macos, windows, linux]
@@ -248,21 +347,32 @@ jobs:
       - name: Verify checksums and publish Release atomically
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: |
           version="${{ inputs.version || github.ref_name }}"
           version="${version#desktop-v}"
           version="${version#v}"
           tag="desktop-v$version"
           assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-          for required in \
-            Notebook-macos-arm64.zip \
-            Notebook-macos-arm64.zip.sha256 \
-            Notebook-windows-x64-setup.exe \
-            Notebook-windows-x64-setup.exe.sha256 \
-            Notebook-linux-x64.AppImage \
-            Notebook-linux-x64.AppImage.sha256 \
-            Notebook-linux-x64.deb \
-            Notebook-linux-x64.deb.sha256; do
+          required_assets=(
+            Notebook-macos-arm64.zip
+            Notebook-macos-arm64.zip.sha256
+            Notebook-windows-x64-setup.exe
+            Notebook-windows-x64-setup.exe.sha256
+            Notebook-linux-x64.AppImage
+            Notebook-linux-x64.AppImage.sha256
+            Notebook-linux-x64.deb
+            Notebook-linux-x64.deb.sha256
+          )
+          if [ -n "${NOTEBOOK_UPDATE_PUBLIC_KEY:-}" ]; then
+            required_assets+=(
+              Notebook-macos-arm64.zip.sig
+              Notebook-windows-x64-setup.exe.sig
+              Notebook-linux-x64.AppImage.sig
+              Notebook-linux-x64.deb.sig
+            )
+          fi
+          for required in "${required_assets[@]}"; do
             echo "$assets" | grep -Fxq "$required" || { echo "Missing required release asset: $required" >&2; exit 1; }
           done
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

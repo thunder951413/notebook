@@ -63,7 +63,8 @@ cd apps/tauri && pnpm tauri:dev      # 启动 Tauri 桌面开发窗口
 ## 桌面发行
 
 - 每次推送到 `main` 都在 CI 中执行全量质量检查并构建 macOS `Notebook.app` 产物。
-- 推送 `desktop-v<版本>` 标签会在 GitHub Actions 中并行构建 macOS（`Notebook-macos-arm64.zip`）、Windows（`Notebook-windows-x64-setup.exe`）与 Linux（`Notebook-linux-x64.AppImage` + `Notebook-linux-x64.deb`），在验证全部安装包及 `.sha256` 校验文件齐全后原子公开 Release；应用内自动更新器强制校验 SHA-256 后安装。
+- 推送 `desktop-v<版本>` 标签会在 GitHub Actions 中并行构建 macOS（`Notebook-macos-arm64.zip`）、Windows（`Notebook-windows-x64-setup.exe`）与 Linux（`Notebook-linux-x64.AppImage` + `Notebook-linux-x64.deb`），在验证全部安装包及 `.sha256` 校验文件（及可选 `.sig` 离线 Ed25519 签名）齐全后原子公开 Release；应用内自动更新器强制校验 SHA-256 后安装。
+- 完整发版手册与演练步骤见 [桌面版发行与更新规范](docs/RELEASES.md)，历史版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 项目未配置 Apple Developer 签名，macOS 手动下载解压拖入 `/Applications` 后如遇系统隔离提示，可执行：
 

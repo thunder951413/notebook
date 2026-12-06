@@ -8,7 +8,7 @@
 | 主进程内存 | 约 66 MB（另有 3 个辅助进程） | 约 33 MB（界面由系统 WebKit 承载） |
 | 毛玻璃 | CSS 模拟 | 系统原生 vibrancy + CSS 玻璃 |
 
-界面代码（`apps/renderer`）两个外壳共用。**Tauri 是桌面主壳；Electron 版已废弃（2026-10-14 起进入淘汰期）**：只修严重问题、不再加功能，CI 默认产物改为 Tauri，Electron 只在手动触发或 `v*` 标签时打包。代码暂时保留以便回退。
+界面代码（`apps/renderer`）现由 Tauri 桌面壳唯一承载。**Tauri 是唯一正式桌面壳；历史 Electron 外壳与工作流已在 `3.7.0` 正式退役移除**，桌面发行全面统一至 `.github/workflows/desktop-tauri.yml`（详见 [发版规范](RELEASES.md)）。
 
 ## 结构
 
@@ -48,7 +48,7 @@ crates/notebook-automation/  本地自动化 HTTP 接口（127.0.0.1 + Bearer To
 | Vim 模式切换 ABC 输入法 | ✓ | ✓ | |
 | 本地 AI 自动化接口（`/v1/pages`、`/v1/proposals`） | ✓ | ✓（本次补齐） | 同一路由、令牌、错误码；令牌存钥匙串，配置在 `automation-api.v1.json` |
 | 菜单栏图标（快速记录 / 打开 / 检查更新 / 退出） | ✓ | ✓（本次补齐） | |
-| Windows / Linux 安装包 | ✓ | Windows ✓ / Linux 构建已兼容，待发包 | Tauri 版已支持 macOS arm64 与 Windows x64 安装包；Linux 打包补齐后即可删除 Electron |
+| Windows / Linux 安装包 | ✓（已退役） | ✓（macOS arm64 + Windows x64 + Linux x64 AppImage/DEB） | 三端安装包与 `.sha256`（及可选 `.sig`）在同一次 GitHub Release 中原子发布，Electron 外壳已移除 |
 | 更换数据目录 | ✓ | ✗（不计划） | 数据在 WebKit IndexedDB，由系统管理 |
 | 旧版 SSH/SFTP 同步 | ✓ | ✗（不计划） | 只用于旧仓库迁移；需要时临时用 Electron 版导入后改用 WebDAV |
 
@@ -67,7 +67,7 @@ crates/notebook-automation/  本地自动化 HTTP 接口（127.0.0.1 + Bearer To
 
 ## 自动更新
 
-- 发布：推送标签 `desktop-v<版本>`（或在 Actions 里手动运行 “Desktop (Tauri)” 并填写版本），`.github/workflows/desktop-tauri.yml` 在 macOS 和 Windows 上构建草稿产物，待双端安装包及 `.sha256` 校验文件全部齐备后原子公开 Release。
+- 发布：推送标签 `desktop-v<版本>`（或在 Actions 里手动运行 “Desktop (Tauri)” 并填写版本），`.github/workflows/desktop-tauri.yml` 在 macOS、Windows 和 Linux 上并行构建草稿产物，待三端全部 8 个必需安装包与 `.sha256` 校验文件（以及配置 `NOTEBOOK_UPDATE_PUBLIC_KEY` 时的 `.sig` 签名文件）齐备后原子公开 Release。完整操作见 [RELEASES.md](RELEASES.md)。
 - 应用启动 20 秒后检查一次，之后每 6 小时检查；发现新版本必须同时具备对应平台安装包与 `.sha256` 校验值，下载后强制校验 SHA-256，校验通过才弹出“重启并更新”。设置 → 常规 里也能手动检查。
 - 公开仓库无需配置令牌即可检查更新；若派生仓库设为私有，可在 设置 → 常规 → 更新 里填写具有 `repo` 读取权限的 GitHub 令牌（保存在系统凭据存储中）。
 - 应用没有 Apple 签名。应用内更新用自己的下载器（文件不带隔离标记），解压后执行 `xattr -cr`，退出后由一个小脚本替换 /Applications 里的 Notebook.app 并重新打开；替换失败会还原旧版本。
