@@ -3,9 +3,9 @@ import type { NotebookDataBundle } from '@notebook/domain'
 import type { DexieNotebookRepository } from '@notebook/storage-renderer'
 import { DexieNotebookRepository as RealRepository, NotebookRendererDatabase } from '@notebook/storage-renderer'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { loadWebdavSettings, saveWebdavKnownSeqs, webdavFingerprint } from './webdavSettings'
+import { loadWebdavSettings, saveWebdavKnownSeqs, saveWebdavSettings, webdavFingerprint } from './webdavSettings'
 import { WebdavPrivacyCipher } from './webdavPrivacy'
-import { loadSeqs, migrateSshToWebdav, OWN_JOURNAL_DAMAGED_MESSAGE, pushDeadlineMs, rebuildWebdavOwnJournal, synchronizeWebdav, WEBDAV_OPERATION_TIMEOUT_MS, WEBDAV_SYNC_IDLE_TIMEOUT_MS } from './webdavSync'
+import { inspectWebdavV5Status, loadSeqs, migrateSshToWebdav, OWN_JOURNAL_DAMAGED_MESSAGE, pushDeadlineMs, rebuildWebdavOwnJournal, synchronizeWebdav, WEBDAV_OPERATION_TIMEOUT_MS, WEBDAV_SYNC_IDLE_TIMEOUT_MS } from './webdavSync'
 import { recordDiagnosticEvent } from '../diagnostics/diagnostics'
 import { synchronizeLegacySsh } from './legacySshSync'
 
@@ -82,6 +82,14 @@ function installDesktopMock() {
     objectGet: vi.fn(async (_settings: unknown, hash: string) => new TextEncoder().encode(`content-of-${hash}`)),
     push: vi.fn(async (_settings: unknown, _deviceId: string, _entries: Array<Omit<ReturnType<typeof remoteEntry>, 'seq' | 'deviceId'>>, _objects: Array<{ hash: string; data: Uint8Array }>) => ({ firstSeq: 1, count: 0 })),
     rebuildJournal: vi.fn(async (): Promise<{ backup?: string; floorSeq: number }> => ({ floorSeq: 0 })),
+    v5Status: vi.fn(async () => ({
+      mode: 'dual-write',
+      manifest: { readProtocol: 5, writeProtocol: 4, updatedAt: timestamp },
+      v4DeviceCount: 2,
+      v5DeviceCount: 1,
+      v5Devices: [{ deviceId, generation: 1, lastSeq: 12, segmentCount: 2, hasSnapshot: false }],
+      canWriteV4: true,
+    })),
     cancel: vi.fn(async () => undefined),
   }
   const secrets = {
@@ -1208,5 +1216,30 @@ describe('migrateSshToWebdav', () => {
       expect(webdav.cancel).toHaveBeenCalled()
       expect(window.localStorage.getItem('notebook-webdav-seqs-v1:https://dav.jianguoyun.com/dav/|jianguoyun|notebook_backup')).toBeNull()
     } finally { vi.useRealTimers() }
+  })
+})
+
+describe('WebDAV v5 Phase C rollout & status inspector', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+    delete (window as unknown as Record<string, unknown>).notebookDesktop
+  })
+
+  test('omits v5Mode by default, forwards dual-write mode when enabled, and inspects remote v5 status', async () => {
+    const { webdav } = installDesktopMock()
+    await saveWebdavSettings({ baseUrl: connection.baseUrl, username: connection.username, remotePath: connection.remotePath, v5Mode: 'off' }, appPassword)
+    expect(loadWebdavSettings().v5Mode).toBeUndefined()
+
+    const dual = await saveWebdavSettings({ baseUrl: connection.baseUrl, username: connection.username, remotePath: connection.remotePath, v5Mode: 'dual-write' }, appPassword)
+    expect(loadWebdavSettings().v5Mode).toBe('dual-write')
+
+    const status = await inspectWebdavV5Status(dual, appPassword)
+    expect(status.manifest?.readProtocol).toBe(5)
+    expect(status.v5DeviceCount).toBe(1)
+    expect(webdav.v5Status).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: 'https://dav.jianguoyun.com/dav', v5Mode: 'dual-write' }),
+      expect.any(String),
+    )
   })
 })

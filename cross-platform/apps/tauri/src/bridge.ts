@@ -143,6 +143,7 @@ const api: Desktop = Object.freeze({
       minSeq: minSeq ?? null,
     }),
     rebuildJournal: (settings, deviceId, requestId) => call<Awaited<ReturnType<Desktop['webdav']['rebuildJournal']>>>('webdav_rebuild_journal', { settings, deviceId, requestId }),
+    v5Status: (settings, requestId) => call<NonNullable<Awaited<ReturnType<NonNullable<Desktop['webdav']['v5Status']>>>>>('webdav_v5_status', { settings, requestId }),
     cancel: (requestId: string) => call<void>('webdav_cancel', { requestId }),
     recentRequestCount: () => call<number>('webdav_recent_requests'),
   },

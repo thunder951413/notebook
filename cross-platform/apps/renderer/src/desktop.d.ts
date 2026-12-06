@@ -109,12 +109,21 @@ declare global {
         helper(settings: { host: string; port: number; username: string; remotePath: string; fingerprint?: string; password?: string; privateKeyPath?: string; privateKeyPassphrase?: string }, operation: 'export-tar' | 'import-tar' | 'verify' | 'gc', input?: Uint8Array): Promise<{ ok: boolean; data?: Uint8Array; message?: string }>
       }
       webdav: {
-        test(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string }, requestId: string): Promise<{ ok: boolean; remotePathExists: boolean; latencyMs: number; message: string }>
-        pull(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string }, knownSeqs: Record<string, number>, requestId: string): Promise<{ entries: Array<{ seq: number; ts: string; op: 'upsert' | 'delete'; type: string; id: string; ver: number; hash?: string; payload: Record<string, unknown>; deviceId: string }>; fingerprint: string; devices?: string[]; resetDevices?: string[]; warnings?: string[]; blocked?: Array<{ deviceId: string; code: 'journal-corrupt' | 'head-corrupt' | 'journal-truncated' | 'journal-missing' | 'journal-too-large'; message: string; knownSeq: number; headLastSeq?: number; journalLastSeq?: number }> }>
-        objectGet(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string }, hash: string, requestId: string): Promise<Uint8Array>
-        push(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string }, deviceId: string, entries: Array<{ ts: string; op: 'upsert' | 'delete'; type: string; id: string; ver: number; hash?: string; payload: Record<string, unknown> }>, objects: Array<{ hash: string; data: Uint8Array }>, requestId: string, minSeq?: number): Promise<{ firstSeq: number; count: number }>
+        test(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string; v5Mode?: 'off' | 'read-only' | 'dual-write' }, requestId: string): Promise<{ ok: boolean; remotePathExists: boolean; latencyMs: number; message: string }>
+        pull(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string; v5Mode?: 'off' | 'read-only' | 'dual-write' }, knownSeqs: Record<string, number>, requestId: string): Promise<{ entries: Array<{ seq: number; ts: string; op: 'upsert' | 'delete'; type: string; id: string; ver: number; hash?: string; payload: Record<string, unknown>; deviceId: string }>; fingerprint: string; devices?: string[]; resetDevices?: string[]; warnings?: string[]; blocked?: Array<{ deviceId: string; code: 'journal-corrupt' | 'head-corrupt' | 'journal-truncated' | 'journal-missing' | 'journal-too-large'; message: string; knownSeq: number; headLastSeq?: number; journalLastSeq?: number }> }>
+        objectGet(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string; v5Mode?: 'off' | 'read-only' | 'dual-write' }, hash: string, requestId: string): Promise<Uint8Array>
+        push(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string; v5Mode?: 'off' | 'read-only' | 'dual-write' }, deviceId: string, entries: Array<{ ts: string; op: 'upsert' | 'delete'; type: string; id: string; ver: number; hash?: string; payload: Record<string, unknown> }>, objects: Array<{ hash: string; data: Uint8Array }>, requestId: string, minSeq?: number): Promise<{ firstSeq: number; count: number }>
         /** Repair: keep a copy of a damaged own journal, remove it, and report the sequence floor to continue above. */
-        rebuildJournal(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string }, deviceId: string, requestId: string): Promise<{ backup?: string; floorSeq: number }>
+        rebuildJournal(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string; v5Mode?: 'off' | 'read-only' | 'dual-write' }, deviceId: string, requestId: string): Promise<{ backup?: string; floorSeq: number }>
+        /** Phase C remote WebDAV v5 protocol & device head status inspector (Tauri shell). */
+        v5Status?(settings: { baseUrl: string; username: string; appPassword: string; remotePath: string; syncPassword?: string; v5Mode?: 'off' | 'read-only' | 'dual-write' }, requestId: string): Promise<{
+          mode: string
+          manifest?: { readProtocol: number; writeProtocol: number; migrationId?: string; v4Fingerprint?: string; v5BaselineSha256?: string; updatedAt: string }
+          v4DeviceCount: number
+          v5DeviceCount: number
+          v5Devices: Array<{ deviceId: string; generation: number; lastSeq: number; segmentCount: number; hasSnapshot: boolean }>
+          canWriteV4: boolean
+        }>
         cancel(requestId: string): Promise<void>
         /** WebDAV requests this app sent in the last 30 minutes (Tauri shell). */
         recentRequestCount?(): Promise<number>

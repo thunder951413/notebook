@@ -48,6 +48,8 @@ pub struct Connection {
     #[serde(default)]
     #[allow(dead_code)]
     pub sync_password: Option<String>,
+    #[serde(default)]
+    pub v5_mode: Option<String>,
 }
 
 /// Error carrying the HTTP status when there is one, so callers can tell a
@@ -609,7 +611,7 @@ async fn ensure_directory(dav: &Dav, path: &str, namespace: &str) -> DavResult<(
     Ok(())
 }
 
-async fn put_with_directory(dav: &Dav, connection: &Connection, path: &str, data: Vec<u8>) -> DavResult<()> {
+pub(crate) async fn put_with_directory(dav: &Dav, connection: &Connection, path: &str, data: Vec<u8>) -> DavResult<()> {
     let namespace = cache_namespace(connection);
     let first = match ensure_directory(dav, dirname(path), &namespace).await {
         Ok(()) => dav.put(path, data.clone()).await,
@@ -1019,6 +1021,34 @@ pub async fn pull_journals(http: &reqwest::Client, connection: &Connection, know
             entries.push(entry);
         }
     }
+    let v5_mode = crate::v5::V5RolloutMode::from_opt(connection.v5_mode.as_deref());
+    if v5_mode.reads_v5() {
+        let mut v4_max_seqs: HashMap<String, u64> = HashMap::new();
+        for device in &device_ids {
+            let max_pulled = entries
+                .iter()
+                .filter(|e| text_field(e, "deviceId") == *device)
+                .map(entry_seq)
+                .max()
+                .unwrap_or(0);
+            let known = known_seqs.get(device).copied().unwrap_or(0);
+            v4_max_seqs.insert(device.clone(), max_pulled.max(known));
+        }
+        let (v5_entries, v5_devices, v5_resets, v5_warnings) =
+            crate::v5::pull_v5_peers(&dav, &root, known_seqs, &v4_max_seqs).await?;
+        entries.extend(v5_entries);
+        for dev in v5_devices {
+            if !device_ids.contains(&dev) {
+                device_ids.push(dev);
+            }
+        }
+        for dev in v5_resets {
+            if !reset_devices.contains(&dev) {
+                reset_devices.push(dev);
+            }
+        }
+        warnings.extend(v5_warnings);
+    }
     sort_pulled_entries(&mut entries);
     Ok(PullResult {
         entries,
@@ -1081,8 +1111,18 @@ pub async fn append_journal(http: &reqwest::Client, connection: &Connection, dev
     }
     let dav = Dav::new(http, connection)?;
     let root = safe_remote_path(&connection.remote_path)?;
+    let v5_mode = crate::v5::V5RolloutMode::from_opt(connection.v5_mode.as_deref());
     let push_lock = append_lock_for(&connection.base_url, &root, device);
     let _push_guard = push_lock.lock().await;
+    if v5_mode != crate::v5::V5RolloutMode::Off {
+        if let Some(manifest) = crate::v5::read_protocol_manifest_if_present(&dav, &root).await? {
+            if !crate::v5::can_client_write_repository_v5(&manifest, v5_mode.supports_v5_write()) {
+                return Err(DavError::new(
+                    "远端仓库已切换至 WebDAV v5 写入协议（writeProtocol=5），当前客户端处于只读模式，请切换至 v5 双写模式或升级客户端以防数据分叉",
+                ));
+            }
+        }
+    }
     let path = journal_path(&root, device);
     let existing = match dav.get_text(&path, MAX_LOG_BYTES + 1).await {
         Ok((text, _)) => {
@@ -1099,9 +1139,11 @@ pub async fn append_journal(http: &reqwest::Client, connection: &Connection, dev
     let first_seq = existing.iter().map(entry_seq).max().unwrap_or(0).max(min_seq) + 1;
     let count = new_entries.len();
     let mut journal = existing;
+    let mut sequenced_new: Vec<Entry> = Vec::with_capacity(count);
     for (index, mut entry) in new_entries.into_iter().enumerate() {
         entry.remove("seq");
         entry.insert("seq".to_string(), Value::from(first_seq + index as u64));
+        sequenced_new.push(entry.clone());
         journal.push(entry);
     }
     let compacted = compact_journal(journal);
@@ -1121,6 +1163,9 @@ pub async fn append_journal(http: &reqwest::Client, connection: &Connection, dev
     // Commit only after the journal bytes are durable. A failed marker PUT keeps
     // readers on the previous committed view rather than exposing this write.
     dav.put(&journal_head_path(&root, device), serde_json::to_vec(&head).map_err(|error| DavError::new(error.to_string()))?).await?;
+    if v5_mode == crate::v5::V5RolloutMode::DualWrite && !sequenced_new.is_empty() {
+        crate::v5::publish_dual_write_segment_v5(&dav, connection, &root, device, &sequenced_new).await?;
+    }
     Ok(PushResult { first_seq, count })
 }
 

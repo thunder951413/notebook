@@ -3,12 +3,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
+  buildSegmentEntriesV5,
   canClientWriteRepositoryV5,
   classifyCausalRelationV5,
   computeEntryHashV5,
   deviceHeadPathV5,
+  normalizeV5RolloutMode,
   objectPathV5,
   parseDeviceHeadV5,
+  parseProtocolManifestV5,
   parseSegmentV5,
   planDevicePullV5,
   protocolManifestPathV5,
@@ -215,5 +218,30 @@ describe('WebDAV v5 shared sync-contract fixtures', () => {
         item.expectedCanWrite,
       )
     }
+  })
+
+  it('normalizes Phase C rollout modes and builds causal v5 segment entries', () => {
+    expect(normalizeV5RolloutMode(undefined)).toBe('off')
+    expect(normalizeV5RolloutMode('read-only')).toBe('read-only')
+    expect(normalizeV5RolloutMode('v5-dual')).toBe('dual-write')
+    expect(normalizeV5RolloutMode('unknown')).toBe('off')
+
+    const manifest = parseProtocolManifestV5(
+      JSON.stringify({ readProtocol: 5, writeProtocol: 4, updatedAt: '2026-12-06T00:00:00.000Z' }),
+    )
+    expect(manifest.readProtocol).toBe(5)
+    expect(canClientWriteRepositoryV5(manifest, false)).toBe(true)
+
+    const devId = '11111111-2222-4333-8444-555555555555'
+    const entries = buildSegmentEntriesV5(devId, 1, [
+      { seq: 1, ts: '2026-12-06T00:00:00.000Z', op: 'upsert', type: 'page', id: 'p-1', ver: 0, payload: { title: 'A' } },
+      { seq: 2, ts: '2026-12-06T00:00:01.000Z', op: 'upsert', type: 'page', id: 'p-1', ver: 1, payload: { title: 'B' } },
+    ])
+    expect(entries).toHaveLength(2)
+    expect(entries[0]!.parent).toBeNull()
+    expect(entries[1]!.parent?.entryHash).toBe(entries[0]!.entryHash)
+    const serialized = entries.map((e) => JSON.stringify(e)).join('\n') + '\n'
+    const roundTrip = parseSegmentV5(serialized, devId, 1, 2)
+    expect(roundTrip.map((e) => e.entryHash)).toEqual(entries.map((e) => e.entryHash))
   })
 })

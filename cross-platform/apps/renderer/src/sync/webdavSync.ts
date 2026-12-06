@@ -390,6 +390,28 @@ export async function testWebdavConnection(settings: WebdavSettings, appPassword
   return withDeadline('WebDAV 连接测试', signal, WEBDAV_OPERATION_TIMEOUT_MS, (requestSignal) => webdavTransport().test(connectionFor(settings, appPassword, syncPassword), requestSignal))
 }
 
+export interface WebdavV5StatusResult {
+  mode: string
+  manifest?: { readProtocol: number; writeProtocol: number; migrationId?: string; v4Fingerprint?: string; v5BaselineSha256?: string; updatedAt: string }
+  v4DeviceCount: number
+  v5DeviceCount: number
+  v5Devices: Array<{ deviceId: string; generation: number; lastSeq: number; segmentCount: number; hasSnapshot: boolean }>
+  canWriteV4: boolean
+}
+
+export async function inspectWebdavV5Status(settings: WebdavSettings, appPassword: string, syncPassword?: string, signal?: AbortSignal): Promise<WebdavV5StatusResult> {
+  const statusFn = window.notebookDesktop?.webdav.v5Status
+  if (!statusFn) {
+    throw new Error('远端 WebDAV v5 协议探针仅在桌面版应用中提供')
+  }
+  return withDeadline(
+    '检查远端 WebDAV v5 协议状态',
+    signal,
+    WEBDAV_OPERATION_TIMEOUT_MS,
+    (requestSignal) => invokeDesktopWebdav(requestSignal, (requestId) => statusFn(connectionFor(settings, appPassword, syncPassword), requestId)),
+  )
+}
+
 /** Runs `worker` over `items` with at most `limit` in flight; results keep input order. */
 async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = []

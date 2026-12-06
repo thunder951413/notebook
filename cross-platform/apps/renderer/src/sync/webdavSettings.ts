@@ -1,3 +1,5 @@
+import { normalizeV5RolloutMode, type V5RolloutMode } from '@notebook/sync-contract'
+
 const SETTINGS_KEY = 'notebook-webdav-settings-v1'
 const BACKEND_KEY = 'notebook-sync-backend-v1'
 const SEQS_KEY = 'notebook-webdav-seqs-v1'
@@ -6,12 +8,16 @@ const SYNC_PASSWORD_KEY = 'webdav-sync-password'
 const BROWSER_APP_PASSWORD_KEY = 'notebook-webdav-app-password'
 const BROWSER_SYNC_PASSWORD_KEY = 'notebook-webdav-sync-password'
 
+export type { V5RolloutMode }
+
 export interface WebdavSettings {
   /** WebDAV base URL, e.g. https://dav.jianguoyun.com/dav/ */
   baseUrl: string
   username: string
   /** Repository path relative to the WebDAV root, e.g. notebook_backup. */
   remotePath: string
+  /** Experimental WebDAV v5 segmented sync rollout mode (`off` by default). */
+  v5Mode?: V5RolloutMode
 }
 
 const emptyWebdavSettings: WebdavSettings = { baseUrl: 'https://dav.jianguoyun.com/dav/', username: '', remotePath: 'notebook_backup' }
@@ -19,10 +25,12 @@ const emptyWebdavSettings: WebdavSettings = { baseUrl: 'https://dav.jianguoyun.c
 export function loadWebdavSettings(): WebdavSettings {
   try {
     const saved = JSON.parse(window.localStorage?.getItem(SETTINGS_KEY) ?? '{}') as Partial<WebdavSettings>
+    const mode = normalizeV5RolloutMode(saved.v5Mode)
     return {
       baseUrl: typeof saved.baseUrl === 'string' ? saved.baseUrl : emptyWebdavSettings.baseUrl,
       username: typeof saved.username === 'string' ? saved.username : '',
       remotePath: typeof saved.remotePath === 'string' ? saved.remotePath : emptyWebdavSettings.remotePath,
+      ...(mode !== 'off' ? { v5Mode: mode } : {}),
     }
   } catch { return emptyWebdavSettings }
 }
@@ -31,7 +39,16 @@ export async function saveWebdavSettings(settings: WebdavSettings, appPassword?:
   if (!settings.baseUrl.trim() || !/^https?:\/\//.test(settings.baseUrl.trim())) throw new Error('请填写 WebDAV 服务器地址')
   if (!settings.username.trim()) throw new Error('请填写 WebDAV 用户名')
   if (!settings.remotePath.trim()) throw new Error('请填写远端同步目录')
-  const normalized = { ...settings, baseUrl: settings.baseUrl.trim().replace(/\/+$/, ''), username: settings.username.trim(), remotePath: settings.remotePath.trim() }
+  const mode = normalizeV5RolloutMode(settings.v5Mode)
+  const { v5Mode: _ignored, ...rest } = settings
+  void _ignored
+  const normalized: WebdavSettings = {
+    ...rest,
+    baseUrl: settings.baseUrl.trim().replace(/\/+$/, ''),
+    username: settings.username.trim(),
+    remotePath: settings.remotePath.trim(),
+    ...(mode !== 'off' ? { v5Mode: mode } : {}),
+  }
   window.localStorage?.setItem(BACKEND_KEY, 'webdav')
   window.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(normalized))
   if (appPassword?.trim()) {

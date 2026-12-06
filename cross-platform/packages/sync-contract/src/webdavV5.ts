@@ -321,3 +321,94 @@ export function canClientWriteRepositoryV5(manifest: ProtocolManifestV5, clientS
   if (manifest.writeProtocol === 5 && !clientSupportsV5Write) return false
   return true
 }
+
+export type V5RolloutMode = 'off' | 'read-only' | 'dual-write'
+
+export function normalizeV5RolloutMode(raw?: string | null): V5RolloutMode {
+  const trimmed = raw?.trim()
+  if (trimmed === 'read-only' || trimmed === 'readonly' || trimmed === 'v5-read') return 'read-only'
+  if (trimmed === 'dual-write' || trimmed === 'dual' || trimmed === 'v5-dual') return 'dual-write'
+  return 'off'
+}
+
+export function parseProtocolManifestV5(text: string): ProtocolManifestV5 {
+  const byteLength = utf8Encoder.encode(text).byteLength
+  if (byteLength > MAX_V5_HEAD_BYTES) {
+    throw new Error(`protocol.json 超过 128 KiB 上限（${byteLength} 字节）`)
+  }
+  return protocolManifestV5Schema.parse(JSON.parse(text))
+}
+
+export interface V5DeviceSummary {
+  deviceId: string
+  generation: number
+  lastSeq: number
+  segmentCount: number
+  hasSnapshot: boolean
+}
+
+export interface V5RepositoryStatus {
+  mode: V5RolloutMode
+  manifest?: ProtocolManifestV5
+  v4DeviceCount: number
+  v5DeviceCount: number
+  v5Devices: V5DeviceSummary[]
+  canWriteV4: boolean
+}
+
+export interface BuildSegmentEntryInputV5 {
+  seq: number
+  ts: string
+  op: 'upsert' | 'delete'
+  type: string
+  id: string
+  ver?: number
+  hash?: string
+  operationId?: string
+  payload: Record<string, unknown>
+}
+
+export function buildSegmentEntriesV5(
+  deviceId: string,
+  generation: number,
+  rows: readonly BuildSegmentEntryInputV5[],
+  entityHeads: Map<string, ParentRefV5> = new Map(),
+): SegmentEntryV5[] {
+  const built: SegmentEntryV5[] = []
+  for (const row of rows) {
+    const operationId = row.operationId?.trim() || `${deviceId}:${generation}:${row.seq}:${row.type}:${row.id}`
+    const objectHash = row.hash && HEX64_RE.test(row.hash.toLowerCase()) ? row.hash.toLowerCase() : undefined
+    const payload: Record<string, unknown> = { ...row.payload }
+    if (typeof row.ver === 'number' && Number.isInteger(row.ver) && row.ver >= 0 && payload.$v4Ver === undefined) {
+      payload.$v4Ver = row.ver
+    }
+    const entityKey = `${row.type}:${row.id}`
+    const parent = entityHeads.get(entityKey) ?? null
+    const entryHash = computeEntryHashV5({
+      operationId,
+      deviceId,
+      type: row.type,
+      id: row.id,
+      op: row.op,
+      parent,
+      payload,
+      objectHash: objectHash ?? null,
+    })
+    const entry: SegmentEntryV5 = {
+      seq: row.seq,
+      operationId,
+      deviceId,
+      ts: row.ts,
+      type: row.type,
+      id: row.id,
+      op: row.op,
+      parent,
+      entryHash,
+      payload,
+      ...(objectHash ? { objectHash } : {}),
+    }
+    entityHeads.set(entityKey, { deviceId, seq: row.seq, entryHash })
+    built.push(entry)
+  }
+  return built
+}

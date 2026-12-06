@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { requestConfirm } from '../components/confirmDialog'
 import { Badge, Button, Input, Switch, Tab, TabList, Text } from '@fluentui/react-components'
 import { loadSyncSettings, saveSyncSettings, type SyncSettings } from '../sync/syncSettings'
-import { clearWebdavAppPassword, clearWebdavSyncPassword, getWebdavAppPassword, getWebdavSyncPassword, hasWebdavAppPassword, loadWebdavSettings, saveWebdavSettings, type WebdavSettings } from '../sync/webdavSettings'
-import { testWebdavConnection } from '../sync/webdavSync'
+import { clearWebdavAppPassword, clearWebdavSyncPassword, getWebdavAppPassword, getWebdavSyncPassword, hasWebdavAppPassword, loadWebdavSettings, saveWebdavSettings, type V5RolloutMode, type WebdavSettings } from '../sync/webdavSettings'
+import { inspectWebdavV5Status, testWebdavConnection, type WebdavV5StatusResult } from '../sync/webdavSync'
 import type { WebdavBlockedDevice } from '../sync/webdavIssues'
 import type { QuarantineReason, SyncQuarantineItem } from '@notebook/storage-renderer'
 import { serializeWebdavQrPayload } from '../sync/webdavQrConfig'
@@ -155,6 +155,8 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
   const [savingSync, setSavingSync] = useState(false)
   const [savingAutoSync, setSavingAutoSync] = useState(false)
   const [checkingServer, setCheckingServer] = useState(false)
+  const [checkingV5Status, setCheckingV5Status] = useState(false)
+  const [v5Status, setV5Status] = useState<WebdavV5StatusResult>()
   const [syncMessage, setSyncMessage] = useState<string>()
   const [syncMessageIsError, setSyncMessageIsError] = useState(false)
   const [migrating, setMigrating] = useState(false)
@@ -539,6 +541,41 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
     }
   }
 
+  const selectV5RolloutMode = async (mode: V5RolloutMode) => {
+    const next = { ...webdavSettings, v5Mode: mode }
+    setWebdavSettings(next)
+    if (!next.baseUrl.trim() || !next.username.trim() || !next.remotePath.trim()) return
+    try {
+      const saved = await saveWebdavSettings(next)
+      setWebdavSettings(saved)
+      recordDiagnosticEvent({ level: 'info', category: 'settings', action: 'webdav-v5-mode', status: 'success', message: mode })
+    } catch {
+      // Keep local draft when required connection fields are incomplete.
+    }
+  }
+
+  const checkRemoteV5Status = async () => {
+    if (savingSync || checkingServer || checkingV5Status || syncState === 'syncing') return
+    setCheckingV5Status(true)
+    setSyncMessage(undefined)
+    setSyncMessageIsError(false)
+    try {
+      const saved = await saveWebdavSettings(webdavSettings, webdavAppPassword || undefined, webdavSyncPassword || undefined)
+      const appPassword = webdavAppPassword || await getWebdavAppPassword()
+      if (!appPassword) throw new Error('请先填写并保存 WebDAV 应用密码，再检查远端协议状态')
+      const syncPassword = webdavSyncPassword || await getWebdavSyncPassword() || undefined
+      setWebdavSettings(saved)
+      if (webdavAppPassword) { setStoredWebdavAppPassword(true); setWebdavAppPassword('') }
+      const status = await inspectWebdavV5Status(saved, appPassword, syncPassword)
+      setV5Status(status)
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : '无法检查远端 WebDAV v5 协议状态')
+      setSyncMessageIsError(true)
+    } finally {
+      setCheckingV5Status(false)
+    }
+  }
+
   /** Encode the current WebDAV configuration into a QR code for Android to scan. */
   const showWebdavQr = async () => {
     setSyncMessage(undefined)
@@ -783,6 +820,21 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
                   {storedWebdavSyncPassword && <Button appearance="subtle" disabled={savingSync || checkingServer || syncState === 'syncing'} onClick={() => void removeWebdavSyncPassword()}>清除已保存同步密码</Button>}
                   {storedWebdavAppPassword && <Button appearance="subtle" disabled={savingSync || checkingServer || syncState === 'syncing'} onClick={() => void removeWebdavAppPassword()}>清除已保存应用密码</Button>}
                 </div>
+                <details className="sync-action-panel" open={(webdavSettings.v5Mode ?? 'off') !== 'off' || Boolean(v5Status) || undefined}>
+                  <summary>实验特性：WebDAV v5 分段因果同步（阶段 C）</summary>
+                  <div className="sync-action-heading"><strong>协议灰度模式</strong><span>默认保持 v4.1 稳定日志；开启阶段 C 可在不破坏现有 v4 仓库的前提下校验或双写不可变 v5 分段与 gzip 快照。</span></div>
+                  <div className="settings-action-grid" role="radiogroup" aria-label="WebDAV v5 灰度模式">
+                    <Button appearance={(webdavSettings.v5Mode ?? 'off') === 'off' ? 'primary' : 'subtle'} onClick={() => void selectV5RolloutMode('off')}>稳定默认（仅 v4.1）</Button>
+                    <Button appearance={webdavSettings.v5Mode === 'read-only' ? 'primary' : 'subtle'} onClick={() => void selectV5RolloutMode('read-only')}>阶段 C 只读校验</Button>
+                    <Button appearance={webdavSettings.v5Mode === 'dual-write' ? 'primary' : 'subtle'} onClick={() => void selectV5RolloutMode('dual-write')}>阶段 C 分段双写</Button>
+                    {desktop && <Button appearance="secondary" disabled={savingSync || checkingServer || checkingV5Status || syncState === 'syncing'} onClick={() => void checkRemoteV5Status()}>{checkingV5Status ? '正在检查…' : '检查远端协议状态'}</Button>}
+                  </div>
+                  {v5Status && <dl className="settings-service-list sync-health-list" aria-label="远端 WebDAV v5 协议状态">
+                    <dt>协议清单</dt><dd>{v5Status.manifest ? `readProtocol=${v5Status.manifest.readProtocol} · writeProtocol=${v5Status.manifest.writeProtocol}` : '未创建 protocol.json（纯 v4.1 仓库）'}</dd>
+                    <dt>设备统计</dt><dd>{`v4 日志设备 ${v5Status.v4DeviceCount} 台 · v5 分段设备 ${v5Status.v5DeviceCount} 台`}</dd>
+                    <dt>v4 写入门禁</dt><dd>{v5Status.canWriteV4 ? '允许兼容写入' : '已锁定为 v5 写入（需启用双写或升级客户端）'}</dd>
+                  </dl>}
+                </details>
                 {desktop && <details className="sync-action-panel">
                   <summary>从旧 SSH 迁移 / 兼容工具</summary>
                   <div className="sync-action-heading"><strong>旧 SSH/SFTP 仓库</strong><span>仅用于一次性迁移、恢复或核对历史仓库；不再推荐作为持续同步后端。</span></div>

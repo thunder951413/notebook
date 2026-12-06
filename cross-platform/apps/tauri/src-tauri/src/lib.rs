@@ -1084,6 +1084,7 @@ pub fn run() {
             sync_commands::webdav_object_get,
             sync_commands::webdav_push,
             sync_commands::webdav_rebuild_journal,
+            sync_commands::webdav_v5_status,
             sync_commands::webdav_cancel,
             sync_commands::webdav_recent_requests,
             legacy_import_take,

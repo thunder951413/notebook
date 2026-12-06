@@ -155,6 +155,15 @@ pub(crate) async fn webdav_rebuild_journal(app: AppHandle, settings: webdav::Con
     .await
 }
 
+#[tauri::command]
+pub(crate) async fn webdav_v5_status(app: AppHandle, settings: webdav::Connection, request_id: String) -> CommandResult<notebook_sync::v5::V5RepositoryStatus> {
+    let http = app.state::<AppState>().http.clone();
+    webdav_operation(&app, "webdav-v5-status", &request_id, WEBDAV_DEADLINE, |s: &notebook_sync::v5::V5RepositoryStatus| format!("mode={} · v4={} · v5={}", s.mode, s.v4_device_count, s.v5_device_count), async move {
+        notebook_sync::v5::inspect_v5_repository(&http, &settings).await
+    })
+    .await
+}
+
 
 #[tauri::command]
 pub(crate) fn webdav_recent_requests() -> usize {

@@ -107,7 +107,7 @@ impl TestServer {
     }
 
     fn connection(&self, remote: &str) -> Connection {
-        Connection { base_url: self.base.clone(), username: "test-user".into(), app_password: "test-app-password".into(), remote_path: remote.into(), sync_password: None }
+        Connection { base_url: self.base.clone(), username: "test-user".into(), app_password: "test-app-password".into(), remote_path: remote.into(), sync_password: None, v5_mode: None }
     }
     fn mark(&self) -> usize {
         self.state.lock().unwrap().log.len()

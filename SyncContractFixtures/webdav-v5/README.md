@@ -1,6 +1,6 @@
 # WebDAV v5 分段因果同步协议一致性 Fixtures
 
-对应设计规范：[`docs/JIANGUOYUN_SYNC_V5.md`](../../docs/JIANGUOYUN_SYNC_V5.md) 第 4–12 节（阶段 B：v5 纯协议与契约测试）。
+对应设计规范：[`docs/JIANGUOYUN_SYNC_V5.md`](../../docs/JIANGUOYUN_SYNC_V5.md) 第 4–12 节（阶段 B/C：v5 纯协议与三端契约测试）。
 
 所有客户端实现共用本目录下的冻结测试向量，保证跨语言逐字节一致：
 
@@ -8,7 +8,7 @@
 | :--- | :--- | :--- |
 | Rust（Tauri 桌面同步核心） | `cross-platform/crates/notebook-sync/src/v5.rs` | `cross-platform/crates/notebook-sync/tests/sync_contract_v5_fixtures.rs` |
 | TypeScript（共享契约包） | `cross-platform/packages/sync-contract/src/webdavV5.ts` | `cross-platform/packages/sync-contract/src/webdavV5.fixtures.test.ts` |
-| Android 资源镜像 | `notebook_android/app/src/test/resources/sync-contract/webdav-v5/` | 与桌面端保持逐字节同步 |
+| Android（Kotlin 原生端） | `notebook_android/app/src/main/java/io/github/notebook/android/sync/WebdavV5Protocol.kt` | `notebook_android/app/src/test/java/io/github/notebook/android/sync/WebdavV5ContractFixtureTest.kt` |
 
 ## 覆盖矩阵
 
