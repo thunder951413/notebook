@@ -91,7 +91,8 @@ test('three panes: sidebar collections, note list and editor', async () => {
   commandPalette = screen.getByRole('dialog', { name: '命令面板' })
   fireEvent.change(within(commandPalette).getByRole('textbox', { name: '搜索命令、页面和设置' }), { target: { value: '同步与连结' } })
   fireEvent.click(within(commandPalette).getByRole('button', { name: /同步与连接/ }))
-  const settingsFromPalette = await screen.findByRole('dialog', { name: '设置' })
+  // The first open also loads the settings chunk on a cold CI runner.
+  const settingsFromPalette = await screen.findByRole('dialog', { name: '设置' }, { timeout: 5_000 })
   expect(within(settingsFromPalette).getByRole('tab', { name: '同步与连接' })).toHaveAttribute('aria-selected', 'true')
   fireEvent.click(within(settingsFromPalette).getByRole('button', { name: '关闭设置' }))
 
