@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version, for example 3.7.1 (tag desktop-v3.7.1 is created)'
+        description: 'Version, for example 3.7.2 (tag desktop-v3.7.2 is created)'
         required: true
       publish:
         description: 'Publish on the GitHub Release (off: installers are only kept as build artifacts)'
