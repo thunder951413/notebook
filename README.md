@@ -1,6 +1,6 @@
 # Notebook Next
 
-Notebook Next 是本地优先的跨平台 Markdown 桌面笔记应用。`main` 分支维护 **Tauri 2 桌面外壳（应用版本 3.7.2）**、React 19 渲染层、共享领域与存储模型、坚果云 WebDAV 同步协议（v4.1 运行态 + v5 分段因果契约）以及旧数据迁移工具；旧 Swift/macOS 应用与过渡期 Electron 外壳均已完成历史使命并移除。
+Notebook Next 是本地优先的跨平台 Markdown 桌面笔记应用。`main` 分支维护 **Tauri 2 桌面外壳（应用版本 3.7.3）**、React 19 渲染层、共享领域与存储模型、坚果云 WebDAV 同步协议（v4.1 运行态 + v5 分段因果契约）以及旧数据迁移工具；旧 Swift/macOS 应用与过渡期 Electron 外壳均已完成历史使命并移除。
 
 坚果云 WebDAV 是当前正式、推荐的跨设备同步方式。SSH/SFTP 只保留为旧仓库迁移与故障恢复兼容文档/脚本，不作为日常同步后端。
 
