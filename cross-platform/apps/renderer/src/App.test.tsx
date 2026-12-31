@@ -3,6 +3,8 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components'
 import { vi } from 'vitest'
 import { App } from './App'
 
+// This full session takes ~28s on shared CI runners. Keep per-interaction
+// waits short, with room for the combined cost of all the DOM queries.
 test('three panes: sidebar collections, note list and editor', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: (query: string) => ({ matches: query.includes('1301px'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) })
@@ -347,7 +349,7 @@ test('three panes: sidebar collections, note list and editor', async () => {
   expect(container.querySelector('.app-shell')).toHaveClass('focus-mode')
   fireEvent.keyDown(window, { key: 'Escape' })
   expect(container.querySelector('.app-shell')).not.toHaveClass('focus-mode')
-}, 30_000)
+}, 60_000)
 
 test('the more menu switches light/dark/system appearance', () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -400,7 +402,7 @@ test('a new notebook opens empty and its first page lands in it', async () => {
   fireEvent.click(within(container.querySelector('.document-surface') as HTMLElement).getByRole('button', { name: '新建页面' }))
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('无标题页面'), { timeout: 5000 })
   expect(container.querySelector('.breadcrumb')).toHaveTextContent('读书笔记')
-})
+}, 30_000)
 
 test('随手记 writes into 待处理 without asking where', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
