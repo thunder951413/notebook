@@ -211,17 +211,17 @@ fn text_field(entry: &Entry, key: &str) -> String {
 }
 
 /// Bounded, short-lived caches; credentials are part of the opaque namespace.
-struct SyncCache<T: Clone> {
+pub(crate) struct SyncCache<T: Clone> {
     values: HashMap<String, (T, Instant, u64)>,
     limit: usize,
     counter: u64,
 }
 
 impl<T: Clone> SyncCache<T> {
-    fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self { values: HashMap::new(), limit, counter: 0 }
     }
-    fn get(&mut self, key: &str) -> Option<T> {
+    pub(crate) fn get(&mut self, key: &str) -> Option<T> {
         let (value, expires, _) = self.values.get(key)?.clone();
         if expires <= Instant::now() {
             self.values.remove(key);
@@ -231,7 +231,7 @@ impl<T: Clone> SyncCache<T> {
         self.values.insert(key.to_string(), (value.clone(), expires, self.counter));
         Some(value)
     }
-    fn set(&mut self, key: String, value: T) {
+    pub(crate) fn set(&mut self, key: String, value: T) {
         self.counter += 1;
         self.values.insert(key, (value, Instant::now() + Duration::from_secs(300), self.counter));
         if self.values.len() > self.limit {
@@ -245,7 +245,6 @@ impl<T: Clone> SyncCache<T> {
     }
 }
 
-static OBJECT_PRESENCE: LazyLock<Mutex<SyncCache<bool>>> = LazyLock::new(|| Mutex::new(SyncCache::new(4096)));
 static DIRECTORIES: LazyLock<Mutex<SyncCache<bool>>> = LazyLock::new(|| Mutex::new(SyncCache::new(1024)));
 static HEADS: LazyLock<Mutex<SyncCache<(String, JournalHead)>>> = LazyLock::new(|| Mutex::new(SyncCache::new(256)));
 static APPEND_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -266,7 +265,6 @@ fn append_lock_for(base_url: &str, root: &str, device: &str) -> Arc<tokio::sync:
 
 fn invalidate_all(namespace: &str) {
     DIRECTORIES.lock().unwrap().invalidate(namespace);
-    OBJECT_PRESENCE.lock().unwrap().invalidate(namespace);
     HEADS.lock().unwrap().invalidate(namespace);
 }
 
@@ -328,7 +326,7 @@ pub fn validated_base_url(value: &str) -> DavResult<url::Url> {
     Err(DavError::new("WebDAV 服务器必须使用 HTTPS；仅 localhost 可使用 HTTP"))
 }
 
-fn cache_namespace(connection: &Connection) -> String {
+pub(crate) fn cache_namespace(connection: &Connection) -> String {
     let root = safe_remote_path(&connection.remote_path).unwrap_or_default();
     let key = serde_json::to_string(&[connection.base_url.trim(), connection.username.trim(), connection.app_password.as_str(), root.as_str()]).unwrap_or_default();
     format!("{}:", sha256_hex(key.as_bytes()))
@@ -622,7 +620,6 @@ pub(crate) async fn put_with_directory(dav: &Dav, connection: &Connection, path:
         Err(error) if error.is(404) || error.is(409) => {
             // A directory removed on another device invalidates cached provisioning.
             DIRECTORIES.lock().unwrap().invalidate(&namespace);
-            OBJECT_PRESENCE.lock().unwrap().invalidate(&namespace);
             ensure_directory(dav, dirname(path), &namespace).await?;
             dav.put(path, data).await
         }
@@ -1089,16 +1086,28 @@ pub async fn put_object(http: &reqwest::Client, connection: &Connection, hash: &
     let dav = Dav::new(http, connection)?;
     let root = safe_remote_path(&connection.remote_path)?;
     let target = object_path(&root, hash);
-    let cache_key = format!("{}{hash}", cache_namespace(connection));
-    if OBJECT_PRESENCE.lock().unwrap().get(&cache_key).is_some() {
-        return Ok(());
-    }
-    if dav.exists(&target).await? {
-        OBJECT_PRESENCE.lock().unwrap().set(cache_key, true);
-        return Ok(());
+    // A content-addressed path alone cannot prove the remote bytes are intact.
+    match dav.get(&target, MAX_OBJECT_BYTES + 1).await {
+        Ok((existing, _)) if existing == data => return Ok(()),
+        Ok(_) => (),
+        Err(error) if error.is(404) => (),
+        Err(error) => return Err(error),
     }
     put_with_directory(&dav, connection, &target, data).await?;
-    OBJECT_PRESENCE.lock().unwrap().set(cache_key, true);
+    Ok(())
+}
+
+/// Every writer, including a client with experimental features disabled,
+/// must honor the remote protocol before publishing anything.
+pub async fn enforce_write_gate(http: &reqwest::Client, connection: &Connection) -> DavResult<()> {
+    let dav = Dav::new(http, connection)?;
+    let root = safe_remote_path(&connection.remote_path)?;
+    let mode = crate::v5::V5RolloutMode::from_opt(connection.v5_mode.as_deref());
+    if let Some(manifest) = crate::v5::read_protocol_manifest_if_present(&dav, &root).await? {
+        if !crate::v5::can_client_write_repository_v5(&manifest, mode.supports_v5_write()) {
+            return Err(DavError::new("远端仓库已要求 WebDAV v5 写入（writeProtocol=5），暂停上传。请检查其他设备的同步版本。"));
+        }
+    }
     Ok(())
 }
 
@@ -1114,15 +1123,7 @@ pub async fn append_journal(http: &reqwest::Client, connection: &Connection, dev
     let v5_mode = crate::v5::V5RolloutMode::from_opt(connection.v5_mode.as_deref());
     let push_lock = append_lock_for(&connection.base_url, &root, device);
     let _push_guard = push_lock.lock().await;
-    if v5_mode != crate::v5::V5RolloutMode::Off {
-        if let Some(manifest) = crate::v5::read_protocol_manifest_if_present(&dav, &root).await? {
-            if !crate::v5::can_client_write_repository_v5(&manifest, v5_mode.supports_v5_write()) {
-                return Err(DavError::new(
-                    "远端仓库已切换至 WebDAV v5 写入协议（writeProtocol=5），当前客户端处于只读模式，请切换至 v5 双写模式或升级客户端以防数据分叉",
-                ));
-            }
-        }
-    }
+    enforce_write_gate(http, connection).await?;
     let path = journal_path(&root, device);
     let existing = match dav.get_text(&path, MAX_LOG_BYTES + 1).await {
         Ok((text, _)) => {
@@ -1220,6 +1221,7 @@ pub async fn rebuild_journal(http: &reqwest::Client, connection: &Connection, de
     let root = safe_remote_path(&connection.remote_path)?;
     let push_lock = append_lock_for(&connection.base_url, &root, device);
     let _push_guard = push_lock.lock().await;
+    enforce_write_gate(http, connection).await?;
     let (journal_path, head_path) = (journal_path(&root, device), journal_head_path(&root, device));
     let read = |result: DavResult<(Vec<u8>, Option<String>)>| match result {
         Ok((bytes, _)) => Ok(Some(bytes)),

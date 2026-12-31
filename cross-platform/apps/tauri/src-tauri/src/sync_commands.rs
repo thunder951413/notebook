@@ -115,6 +115,7 @@ pub(crate) async fn webdav_push(app: AppHandle, settings: webdav::Connection, de
     let deadline = (WEBDAV_DEADLINE + Duration::from_secs(5 * object_count as u64)).min(Duration::from_secs(900));
     webdav_operation(&app, "webdav-push", &request_id, deadline, move |r: &webdav::PushResult| format!("{} entries · {object_count} objects", r.count), async move {
         if !decoded.is_empty() {
+            webdav::enforce_write_gate(&http, &settings).await?;
             const MAX_CONCURRENT_UPLOADS: usize = 4;
             let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_UPLOADS));
             let mut set = tokio::task::JoinSet::new();

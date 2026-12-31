@@ -253,7 +253,7 @@ async fn successive_batches_reuse_provisioned_directories_and_recover_removed_on
     append_journal(&http(), &c, device, vec![row("page", "x", 0, serde_json::json!({}))], 0).await.unwrap();
     let mark = server.mark();
     append_journal(&http(), &c, device, vec![row("page", "x", 1, serde_json::json!({}))], 0).await.unwrap();
-    assert_eq!(server.methods_since(mark), vec!["GET", "PUT", "PUT"]);
+    assert_eq!(server.methods_since(mark), vec!["GET", "GET", "PUT", "PUT"]);
 
     server.remove_prefix("/dav/mkdir-test/nested/journal");
     let mark = server.mark();
@@ -640,4 +640,133 @@ async fn per_device_push_lock_serializes_same_device_and_clamps_retry_after() {
         handle.await.unwrap();
     }
     assert_eq!(max_concurrent.load(Ordering::SeqCst), 1, "concurrent pushes for the same device never overlap");
+}
+
+#[tokio::test]
+async fn off_mode_respects_repository_write_protocol() {
+    let server = TestServer::start();
+    let mut c = server.connection("audit");
+    let client = http();
+    let manifest = br#"{"readProtocol":5,"writeProtocol":5,"updatedAt":"2026-12-12T00:00:00Z"}"#;
+    server.set_file("/dav/audit/protocol.json", manifest);
+    c.v5_mode = Some("read-only".into());
+    let page = row("page", "a", 1, serde_json::json!({}));
+    let err = append_journal(&client, &c, DEV1, vec![page.clone()], 0)
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("writeProtocol"));
+    c.v5_mode = None;
+    let appended = append_journal(&client, &c, DEV1, vec![page], 0).await;
+    assert!(appended.is_err(), "off must respect writeProtocol=5");
+}
+
+#[tokio::test]
+async fn missing_segment_preserves_head_and_retry_restores_all_pages() {
+    exercise_snapshot_threshold(true).await;
+}
+
+#[tokio::test]
+async fn warm_push_reuses_parents_but_compaction_verifies_each_segment_once() {
+    exercise_snapshot_threshold(false).await;
+}
+
+async fn exercise_snapshot_threshold(fault: bool) {
+    let server = TestServer::start();
+    let mut c = server.connection("audit");
+    let client = http();
+    c.v5_mode = Some("dual-write".into());
+    let head_path = format!("/dav/audit/devices/{DEV1}/head.json");
+    let mut old = vec![];
+    for i in 1..=64 {
+        let mut removed = None;
+        if fault && i == 64 {
+            old = server.file(&head_path).unwrap();
+            let head =
+                crate::v5::parse_device_head_v5(std::str::from_utf8(&old).unwrap(), DEV1).unwrap();
+            let path = format!("/dav/audit/{}", head.segments.first().unwrap().path);
+            let bytes = server.file(&path).unwrap();
+            server.remove_prefix(&path);
+            removed = Some((path, bytes));
+        }
+        let mark = server.mark();
+        let res = append_journal(
+            &client,
+            &c,
+            DEV1,
+            vec![row("page", &format!("p-{i}"), 1, serde_json::json!({}))],
+            0,
+        )
+        .await;
+        if !fault && [1, 10, 32, 63, 64].contains(&i) {
+            let log = server.requests_since(mark);
+            let gets = log
+                .iter()
+                .filter(|(m, p, _)| m == "GET" && p.contains("/segments/"))
+                .count();
+            assert_eq!(gets, if i == 64 { 63 } else { 0 });
+        }
+        if let Some((path, bytes)) = removed {
+            server.set_file(&path, &bytes);
+            assert!(res.is_err());
+            assert_eq!(server.file(&head_path).unwrap(), old);
+            append_journal(
+                &client,
+                &c,
+                DEV1,
+                vec![row("page", "p-64", 1, serde_json::json!({}))],
+                0,
+            )
+            .await
+            .unwrap();
+            continue;
+        }
+        res.unwrap();
+    }
+    let dav = Dav::new(&client, &c).unwrap();
+    let (v5, _, _, warnings) =
+        crate::v5::pull_v5_peers(&dav, "audit", &HashMap::new(), &HashMap::new())
+            .await
+            .unwrap();
+    let v4 = pull_journals(&client, &server.connection("audit"), &HashMap::new())
+        .await
+        .unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(v4.entries.len(), 64);
+    assert_eq!(v5.len(), 64);
+}
+
+#[tokio::test]
+async fn upload_repairs_equal_length_corruption() {
+    let server = TestServer::start();
+    let c = server.connection("audit");
+    let client = http();
+    let data = b"attachment".to_vec();
+    let hash = sha256_hex(&data);
+    let path = format!("/dav/{}", object_path("audit", &hash));
+    put_object(&client, &c, &hash, data.clone()).await.unwrap();
+    invalidate_all(&cache_namespace(&c));
+    server.set_file(&path, b"attAchment");
+    put_object(&client, &c, &hash, data.clone()).await.unwrap();
+    let mut item = row("asset", "asset-1", 1, serde_json::json!({}));
+    item.insert("hash".into(), Value::String(hash.clone()));
+    append_journal(&client, &c, DEV1, vec![item], 0)
+        .await
+        .unwrap();
+    let readback = get_object(&client, &c, &hash).await;
+    assert_eq!(readback.unwrap(), data);
+}
+
+#[test]
+fn reading_positions_accept_canonical_and_legacy_android_hashes() {
+    let id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    for text in [
+        include_str!("../../../../../SyncContractFixtures/webdav-v5/fraction-v5.jsonl"),
+        include_str!("../../../../../SyncContractFixtures/webdav-v5/small-fraction-v5.jsonl"),
+        include_str!("../../../../../SyncContractFixtures/webdav-v5/legacy-android-v5.jsonl"),
+    ] {
+        assert_eq!(
+            crate::v5::parse_segment_v5(text, id, 1, 1).unwrap().len(),
+            1
+        );
+    }
 }

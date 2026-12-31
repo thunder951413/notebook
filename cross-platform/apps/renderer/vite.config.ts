@@ -7,6 +7,8 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   plugins: [react()],
   test: {
+    // Keep concurrent DOM editors bounded on high-core build hosts.
+    maxWorkers: 4,
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test/setup.ts',

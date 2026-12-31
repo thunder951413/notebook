@@ -87,7 +87,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   const [recentPageIds, setRecentPageIds] = useState<string[]>(() => readRecentPageIds())
   const [vimEnabled, setVimEnabled] = useState(readVimEnabled)
   const [vimCommandMode, setVimCommandMode] = useState(readVimEnabled)
-  const [aiOpen, setAiOpen] = useState(() => readLayout().aiOpen ?? (typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1301px)').matches))
+  const [aiOpen, setAiOpen] = useState(() => readLayout().aiOpen ?? false)
   const [rightPanel, setRightPanel] = useState<RightPanel>(() => {
     const saved = readLayout().rightPanel
     return saved === 'outline' || saved === 'backlinks' ? saved : 'outline'
@@ -357,9 +357,9 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   useEffect(() => {
     if (activeArea !== 'notes' || !hasCurrentPage || currentPage.kind === 'task') return
     setRecentPageIds((current) => {
-      if (current.includes(currentPage.id)) return current
-      const next = [...current, currentPage.id].slice(-12)
-      globalThis.localStorage?.setItem(RECENT_PAGES_KEY, JSON.stringify(next))
+      if (current.at(-1) === currentPage.id) return current
+      const next = [...current.filter(id => id !== currentPage.id), currentPage.id].slice(-12)
+      try { globalThis.localStorage?.setItem(RECENT_PAGES_KEY, JSON.stringify(next)) } catch { /* session only */ }
       return next
     })
   }, [activeArea, currentPage.id, currentPage.kind, hasCurrentPage])
@@ -513,6 +513,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
     setQuery('')
     setSearchAll(false)
     setAssistant(undefined)
+    if (next.kind !== 'notebook') setPagesOpen(true)
     setBrowse(next.kind === 'notebook' ? 'tree' : 'list')
     if (next.kind === 'notebook') {
       setActiveNotebook(next.id)
@@ -533,6 +534,15 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   chooseScopeRef.current = chooseScope
   useEffect(() => window.notebookDesktop?.events.onOpenTasks?.(() => chooseScopeRef.current({ kind: 'tasks' })), [])
 
+  const recentNotes = useMemo(() => {
+    const visible = new Map(accessiblePages.filter(page => page.kind !== 'task').map(page => [page.id, page]))
+    return [...recentPageIds].reverse().flatMap(id => {
+      const note = visible.get(id)
+      if (!note || (hasActivePage && activePage === id && !assistant)) return []
+      const location = notebookBySection.get(note.sectionId)?.name
+      return [{ id, label: note.title.trim() || '无标题页面', location }]
+    }).slice(0, 3)
+  }, [accessiblePages, recentPageIds, hasActivePage, activePage, notebookBySection, assistant])
   const exportNotebookTarget = hasActivePage && pageNotebook ? pageNotebook : currentNotebook
   const { paletteItems, searchPalettePageIds } = useCommandPaletteItems({
     open: commandPaletteOpen, createPendingNote, syncState, currentSection, activeArea, currentNotebook, hasActivePage, focusMode, vimEnabled, privacyUnlocked, navigationOpen, recentPageIds, accessiblePages, accessibleTrashPages, notebooks, currentPage, createPage, openDailyNote, createPageFromMarkdown, clipFromClipboard,
@@ -676,6 +686,14 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
           <Sidebar
             scope={layout !== 'narrow' && !listVisible ? { kind: 'notebook', id: '' } : listScope}
             onScope={chooseScope}
+            recentNotes={recentNotes}
+            onResume={id => { setQuery(''); setSearchAll(false); openRecentPage(id) }}
+            onFind={() => { setDrawerOpen(false); setFullTextQuery(query.trim()) }}
+            onToday={() => { setQuery(''); void openDailyNote() }}
+            onQuickTask={() => {
+              chooseScope({ kind: 'tasks' })
+              requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.todo-quick-add input')?.focus())
+            }}
             counts={{ all: documentPages.length, recent: recentCount, favorites: favoriteCount, pending: pendingFiling.pendingPages.length, pendingBadge: pendingFiling.attentionCount, tasks: openTodoCount, taskBadge: digest.badge, taskOverdue: digest.overdue.length > 0, trash: accessibleTrashPages.length }}
             tags={tags} settingsRef={settingsTriggerRef}
             onSettings={() => { setSettingsPage('general'); setSettingsOpen(true) }}
@@ -701,7 +719,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
             syncStatus={
               <SyncStatusMenu
                 syncState={syncState} syncProgress={syncProgress} syncError={syncError} syncIssueSummary={syncIssueSummary}
-                showSyncCompleted={showSyncCompleted} syncDot={syncDot} syncText={syncText} accessiblePages={accessiblePages}
+                showSyncCompleted={showSyncCompleted && !syncIssueSummary} syncDot={syncDot} syncText={syncText} accessiblePages={accessiblePages}
                 onSyncNow={() => void syncNow({ force: true })}
                 onOpenSyncSettings={() => { setSettingsPage('services'); setSettingsOpen(true) }}
               />

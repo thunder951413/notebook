@@ -1,0 +1,125 @@
+{
+  "bundle": {
+    "notebooks": [
+      {
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "workspaceId": "00000000-0000-4000-8000-000000000001",
+        "id": "20000000-0000-4000-8000-000000000001",
+        "name": "读书",
+        "sortOrder": 0
+      }
+    ],
+    "sections": [
+      {
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "id": "20000000-0000-4000-8000-000000000002",
+        "notebookId": "20000000-0000-4000-8000-000000000001",
+        "name": "冬季",
+        "sortOrder": 0
+      }
+    ],
+    "pages": [
+      {
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "workspaceId": "00000000-0000-4000-8000-000000000001",
+        "sectionId": "20000000-0000-4000-8000-000000000002",
+        "syncStatus": "synced",
+        "preview": "",
+        "favorite": false,
+        "id": "20000000-0000-4000-8000-000000000003",
+        "title": "周末读书会",
+        "kind": "document"
+      },
+      {
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "workspaceId": "00000000-0000-4000-8000-000000000001",
+        "sectionId": "20000000-0000-4000-8000-000000000002",
+        "syncStatus": "synced",
+        "preview": "",
+        "favorite": false,
+        "id": "20000000-0000-4000-8000-000000000004",
+        "title": "还书",
+        "kind": "task",
+        "completedAt": "2026-12-12T00:00:00.000Z"
+      },
+      {
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "workspaceId": "00000000-0000-4000-8000-000000000001",
+        "sectionId": "20000000-0000-4000-8000-000000000002",
+        "syncStatus": "synced",
+        "preview": "",
+        "favorite": false,
+        "id": "20000000-0000-4000-8000-000000000008",
+        "title": "旧稿",
+        "kind": "document",
+        "deletedAt": "2026-12-12T00:00:00.000Z"
+      }
+    ],
+    "documents": [
+      {
+        "pageId": "20000000-0000-4000-8000-000000000003",
+        "markdown": "# 读书会 📚\n\n周六一起读第三章。\n",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "tiptapJson": {},
+        "schemaVersion": 3
+      }
+    ],
+    "assets": [
+      {
+        "id": "20000000-0000-4000-8000-000000000006",
+        "pageId": "20000000-0000-4000-8000-000000000003",
+        "filename": "notes.txt",
+        "mimeType": "text/plain",
+        "kind": "file",
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "checksum": "c4bfac92ae1ace63bd3c1e9ee63106b0f7bd065892d6ccbf18a0d429697ab897",
+        "byteSize": 21
+      }
+    ],
+    "tags": [
+      {
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T00:00:00.000Z",
+        "workspaceId": "00000000-0000-4000-8000-000000000001",
+        "id": "20000000-0000-4000-8000-000000000007",
+        "name": "阅读",
+        "color": "blue"
+      }
+    ],
+    "pageTags": [
+      {
+        "pageId": "20000000-0000-4000-8000-000000000003",
+        "tagId": "20000000-0000-4000-8000-000000000007"
+      }
+    ],
+    "taskSteps": [
+      {
+        "id": "20000000-0000-4000-8000-000000000005",
+        "pageId": "20000000-0000-4000-8000-000000000004",
+        "text": "去图书馆",
+        "checked": true,
+        "sortOrder": 0,
+        "createdAt": "2026-12-12T00:00:00.000Z"
+      }
+    ],
+    "pageLinks": [],
+    "revisions": [],
+    "knowledgeEntities": [],
+    "knowledgeRelations": [],
+    "comments": [],
+    "tombstones": [],
+    "readingPositions": []
+  },
+  "attachment": "offline-attachment-v1",
+  "inventory": {
+    "pages": 1,
+    "tasks": 1,
+    "assets": 1,
+    "digest": "ae094c49c5a5a401597c329c9695256b06ab9a3c25e62b2143596938a64c3df5"
+  }
+}

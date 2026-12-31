@@ -49,11 +49,12 @@
 
 ## 4. 发版前本地门禁清单
 
-在打标签前，在仓库根目录执行全栈门禁检查与缓存清理：
+在仓库根目录按 [README 的开发检查](../README.md#开发与常用命令) 运行前端和 Rust 测试。服务端在 Python 3.12 虚拟环境中检查。
 
 ```bash
-./ctl check
-./ctl clean-cache
+cd cross-platform/services/ai
+python -m pip install -e '.[test]'
+pytest -q
 ```
 
 确认以下五项全部通过：
@@ -81,4 +82,4 @@ git tag -a desktop-v3.7.0 -m "Notebook Desktop 3.7.0"
 git push origin desktop-v3.7.0
 ```
 
-推送后，`.github/workflows/desktop-tauri.yml` 会自动并行构建 macOS、Windows、Linux 安装包，写入草稿 Release，并在 `publish` 阶段核对全部必需安装包与 `.sha256`（及可选 `.sig`）无缺失后正式公开 [GitHub Releases](https://github.com/thunder951413/notebook/releases)。
+推送后，`.github/workflows/desktop-tauri.yml` 会自动并行构建 macOS、Windows、Linux 安装包，写入草稿 Release，并在 `publish` 阶段重新下载四个安装包和校验文件，逐一比对构建任务输出、实际 SHA-256、文件名和校验文件。配置更新公钥时还会验证每个摘要的 Ed25519 签名。验证全部通过后公开 [GitHub Releases](https://github.com/thunder951413/notebook/releases)。

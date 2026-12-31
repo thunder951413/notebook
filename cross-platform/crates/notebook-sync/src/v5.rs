@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
@@ -257,22 +257,42 @@ pub struct MigrationAuditReportV5 {
 
 /// Deterministic key-sorted JSON serialization matching `canonicalJsonV5` in TS.
 pub fn canonical_json_v5(value: &Value) -> String {
+    canonical_with_format(value, NumberFormat::Plain)
+}
+
+#[derive(Clone, Copy)]
+enum NumberFormat { Plain, LegacyRust, LegacyJvm }
+
+fn canonical_with_format(value: &Value, format: NumberFormat) -> String {
     match value {
+        Value::Number(n) if n.is_f64() => {
+            let f = n.as_f64().unwrap();
+            match format {
+                NumberFormat::Plain if f == 0.0 => "0".into(),
+                NumberFormat::Plain => f.to_string(),
+                // Only used to authenticate segments written before decimal normalization.
+                NumberFormat::LegacyJvm if f != 0.0 && !(0.001..1e7).contains(&f.abs()) => {
+                    let text = format!("{f:E}");
+                    if text.contains('.') { text } else { text.replace('E', ".0E") }
+                }
+                _ => n.to_string(),
+            }
+        }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
             serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
         }
         Value::Array(items) => {
-            let parts: Vec<String> = items.iter().map(canonical_json_v5).collect();
+            let parts: Vec<String> = items.iter().map(|v| canonical_with_format(v, format)).collect();
             format!("[{}]", parts.join(","))
         }
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
+            keys.sort_by(|a,b| a.encode_utf16().cmp(b.encode_utf16()));
             let parts: Vec<String> = keys
                 .into_iter()
                 .map(|key| {
                     let key_json = serde_json::to_string(key).unwrap();
-                    format!("{key_json}:{}", canonical_json_v5(&map[key]))
+                    format!("{key_json}:{}", canonical_with_format(&map[key], format))
                 })
                 .collect();
             format!("{{{}}}", parts.join(","))
@@ -290,6 +310,12 @@ pub fn compute_entry_hash_v5(
     payload: &Map<String, Value>,
     object_hash: Option<&str>,
 ) -> String {
+    let normalized = logical_entry(operation_id, device_id, entity_type, id, op, parent, payload, object_hash);
+    sha256_hex(canonical_json_v5(&normalized).as_bytes())
+}
+
+fn logical_entry(operation_id: &str, device_id: &str, entity_type: &str, id: &str,
+    op: &str, parent: Option<&ParentRefV5>, payload: &Map<String, Value>, object_hash: Option<&str>) -> Value {
     let parent_value = match parent {
         Some(parent) => serde_json::json!({
             "deviceId": parent.device_id,
@@ -299,7 +325,7 @@ pub fn compute_entry_hash_v5(
         }),
         None => Value::Null,
     };
-    let normalized = serde_json::json!({
+    serde_json::json!({
         "deviceId": device_id,
         "id": id,
         "objectHash": object_hash,
@@ -308,8 +334,7 @@ pub fn compute_entry_hash_v5(
         "parent": parent_value,
         "payload": payload,
         "type": entity_type,
-    });
-    sha256_hex(canonical_json_v5(&normalized).as_bytes())
+    })
 }
 
 pub fn parse_protocol_manifest_v5(text: &str) -> DavResult<ProtocolManifestV5> {
@@ -420,7 +445,7 @@ pub fn parse_segment_v5(
                 return Err(DavError::new("v5 分段记录 objectHash 非法"));
             }
         }
-        let expected_hash = compute_entry_hash_v5(
+        let logical = logical_entry(
             &entry.operation_id,
             &entry.device_id,
             &entry.entity_type,
@@ -430,7 +455,8 @@ pub fn parse_segment_v5(
             &entry.payload,
             entry.object_hash.as_deref(),
         );
-        if entry.entry_hash != expected_hash {
+        if ![NumberFormat::Plain, NumberFormat::LegacyRust, NumberFormat::LegacyJvm]
+            .iter().any(|&fmt| entry.entry_hash == sha256_hex(canonical_with_format(&logical, fmt).as_bytes())) {
             return Err(DavError::new("v5 分段记录 entryHash 校验不匹配"));
         }
         entries.push(entry);
@@ -715,6 +741,9 @@ pub fn build_segment_from_v4_entries_v5(
         jsonl.push_str(&serde_json::to_string(entry).map_err(|e| DavError::new(e.to_string()))?);
         jsonl.push('\n');
     }
+    if jsonl.len() > MAX_V5_SEGMENT_BYTES {
+        return Err(DavError::new("v5 分段超过上限"));
+    }
     let byte_size = jsonl.len() as u64;
     let sha256 = sha256_hex(jsonl.as_bytes());
     let path = relative_segment_path_v5(device_id, generation, first_seq, last_seq, &sha256);
@@ -806,7 +835,13 @@ pub fn compact_v5_entries_to_snapshot(
         jsonl.push_str(&serde_json::to_string(entry).map_err(|e| DavError::new(e.to_string()))?);
         jsonl.push('\n');
     }
+    if jsonl.len() > MAX_V5_SNAPSHOT_UNCOMPRESSED_BYTES {
+        return Err(DavError::new("v5 快照解压后超过上限"));
+    }
     let compressed = encode_snapshot_gzip_v5(&jsonl)?;
+    if compressed.len() > MAX_V5_SNAPSHOT_COMPRESSED_BYTES {
+        return Err(DavError::new("v5 快照压缩后超过上限"));
+    }
     let sha256 = sha256_hex(&compressed);
     let snap_ref = SnapshotRefV5 {
         last_seq,
@@ -1056,6 +1091,13 @@ async fn load_all_v5_entries_for_compaction(
     Ok(all)
 }
 
+// Keep one index per active repository/device, keyed by its exact head.
+// Never use this cache as snapshot input. All bytes are re-read at compaction.
+type ParentIndex = HashMap<String, ParentRefV5>;
+type CachedParents = (String, Arc<ParentIndex>);
+static PARENTS: LazyLock<Mutex<crate::webdav::SyncCache<CachedParents>>> =
+    LazyLock::new(|| Mutex::new(crate::webdav::SyncCache::new(4)));
+
 /// Publishes an immutable v5 segment (and optional compacted gzip snapshot) followed
 /// by `devices/<device>/head.json` as the single atomic commit point (§5).
 pub(crate) async fn publish_dual_write_segment_v5(
@@ -1072,61 +1114,41 @@ pub(crate) async fn publish_dual_write_segment_v5(
         Err(error) => return Err(error),
     };
 
-    let generation = existing_head.as_ref().map_or(1, |h| h.generation);
-    let mut entity_heads: HashMap<String, ParentRefV5> = HashMap::new();
-    if let Some(head) = &existing_head {
-        if let Ok(prior) = load_all_v5_entries_for_compaction(dav, root, head).await {
-            for entry in prior {
-                entity_heads.insert(
-                    format!("{}:{}", entry.entity_type, entry.id),
-                    ParentRefV5 {
-                        device_id: entry.device_id,
-                        seq: entry.seq,
-                        segment: None,
-                        entry_hash: entry.entry_hash,
-                    },
-                );
+    let device_key = format!("{}{device_id}", crate::webdav::cache_namespace(connection));
+    let overlaps = existing_head.as_ref().is_some_and(|h| {
+        appended_entries.first().is_some_and(|row| entry_seq(row) <= h.last_seq)
+    });
+    let next_generation = existing_head.as_ref().map_or(1, |h| h.generation + u64::from(overlaps));
+    let prior = existing_head.as_ref().filter(|_| !overlaps);
+    let mut verified = None;
+    let mut entity_heads = ParentIndex::new();
+    if let Some(head) = prior {
+        let bytes = serde_json::to_vec(head).map_err(|e| DavError::new(e.to_string()))?;
+        let digest = sha256_hex(&bytes);
+        let cached = PARENTS.lock().unwrap().get(&device_key);
+        if let Some((_, index)) = cached.filter(|(hash, _)| hash == &digest) {
+            entity_heads = (*index).clone();
+        } else {
+            let rows = load_all_v5_entries_for_compaction(dav, root, head).await?;
+            for entry in &rows {
+                entity_heads.insert(format!("{}:{}", entry.entity_type, entry.id), ParentRefV5 {
+                    device_id: entry.device_id.clone(), seq: entry.seq,
+                    segment: None, entry_hash: entry.entry_hash.clone(),
+                });
             }
+            verified = Some(rows);
         }
     }
-
     let Some((new_v5_entries, segment_jsonl, seg_ref)) =
-        build_segment_from_v4_entries_v5(device_id, generation, appended_entries, &mut entity_heads)?
+        build_segment_from_v4_entries_v5(device_id, next_generation, appended_entries, &mut entity_heads)?
     else {
         return existing_head.ok_or_else(|| DavError::new("没有可发布的 v5 分段记录"));
     };
-
-    // 1. Write immutable segment BEFORE updating head.json (§5 step 2-3).
     let full_seg_path = resolve_v5_ref_path(root, &seg_ref.path)?;
     put_with_directory(dav, connection, &full_seg_path, segment_jsonl.into_bytes()).await?;
-
-    let mut next_snapshot = existing_head.as_ref().and_then(|h| h.snapshot.clone());
-    let mut next_segments = existing_head.as_ref().map_or_else(Vec::new, |h| h.segments.clone());
-    // If previous v4 writes happened while v5 dual-write was off, old segments may
-    // precede `seg_ref.first_seq` cleanly (monotonic non-overlapping); if there was
-    // a sequence reset/rebuild, start a fresh generation.
-    let next_generation = if next_segments.last().is_some_and(|prev| seg_ref.first_seq <= prev.last_seq)
-        || next_snapshot.as_ref().is_some_and(|snap| seg_ref.first_seq <= snap.last_seq)
-    {
-        next_snapshot = None;
-        next_segments.clear();
-        let bumped = generation + 1;
-        let mut fresh_heads = HashMap::new();
-        let (_, bumped_jsonl, bumped_ref) = build_segment_from_v4_entries_v5(
-            device_id,
-            bumped,
-            appended_entries,
-            &mut fresh_heads,
-        )?
-        .unwrap();
-        let bumped_path = resolve_v5_ref_path(root, &bumped_ref.path)?;
-        put_with_directory(dav, connection, &bumped_path, bumped_jsonl.into_bytes()).await?;
-        next_segments.push(bumped_ref);
-        bumped
-    } else {
-        next_segments.push(seg_ref);
-        generation
-    };
+    let next_snapshot = prior.and_then(|h| h.snapshot.clone());
+    let mut next_segments = prior.map_or_else(Vec::new, |h| h.segments.clone());
+    next_segments.push(seg_ref);
 
     let updated_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let mut candidate_head = DeviceHeadV5 {
@@ -1141,10 +1163,10 @@ pub(crate) async fn publish_dual_write_segment_v5(
 
     // 2. Auto-compact into a `.jsonl.gz` snapshot when §7 thresholds trigger.
     if should_create_snapshot_v5(&candidate_head, None) {
-        let mut all_entries = if let Some(prev) = &existing_head {
-            load_all_v5_entries_for_compaction(dav, root, prev).await.unwrap_or_default()
-        } else {
-            Vec::new()
+        let mut all_entries = match (verified, prior) {
+            (Some(rows), _) => rows,
+            (None, Some(head)) => load_all_v5_entries_for_compaction(dav, root, head).await?,
+            _ => Vec::new(),
         };
         all_entries.extend(new_v5_entries);
         if let Some((snap_ref, gz_bytes)) =
@@ -1154,12 +1176,22 @@ pub(crate) async fn publish_dual_write_segment_v5(
             put_with_directory(dav, connection, &full_snap_path, gz_bytes).await?;
             candidate_head.snapshot = Some(snap_ref);
             candidate_head.segments.clear();
+            // History retention may drop revisions. Rebuild on next append.
+            entity_heads.clear();
         }
     }
 
     // 3. Commit `devices/<device>/head.json` LAST (§5 step 4).
     let head_bytes = serde_json::to_vec(&candidate_head).map_err(|e| DavError::new(e.to_string()))?;
+    if head_bytes.len() > MAX_V5_HEAD_BYTES {
+        return Err(DavError::new("v5 设备头超过上限"));
+    }
+    let head_digest = sha256_hex(&head_bytes);
     put_with_directory(dav, connection, &head_path, head_bytes).await?;
+
+    if !entity_heads.is_empty() && entity_heads.len() <= 100_000 {
+        PARENTS.lock().unwrap().set(device_key, (head_digest, Arc::new(entity_heads)));
+    }
 
     // 4. Seed transition `protocol.json` (`readProtocol: 5, writeProtocol: 4`) if absent.
     if read_protocol_manifest_if_present(dav, root).await?.is_none() {

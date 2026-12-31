@@ -15,6 +15,7 @@ export interface WebdavBlockedDevice {
 
 /** What still needs attention after a sync that otherwise succeeded. */
 export interface WebdavSyncIssues {
+  v5Warnings?: number
   /** Remote records set aside because this device cannot apply them (yet). */
   quarantined: number
   /** Devices whose journal could not be trusted; their records are not (fully) read. */
@@ -84,6 +85,7 @@ export function loadBlockedDevices(repository: string): WebdavBlockedDevice[] {
 /** Short Chinese summary for toasts and the status line. */
 export function describeIssues(issues: WebdavSyncIssues): string {
   const parts: string[] = []
+  if (issues.v5Warnings) parts.push(`v5 校验有 ${issues.v5Warnings} 条提示`)
   if (issues.quarantined) parts.push(`${issues.quarantined} 条云端记录暂时无法应用`)
   if (issues.blocked.length) parts.push(`${issues.blocked.length} 台设备的云端日志异常`)
   return parts.join('，')

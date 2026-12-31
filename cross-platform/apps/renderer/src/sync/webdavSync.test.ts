@@ -75,7 +75,7 @@ function bundle(): NotebookDataBundle {
 }
 
 function installDesktopMock() {
-  type PullResult = { entries: Array<ReturnType<typeof remoteEntry>>; fingerprint: string }
+  type PullResult = { entries: Array<ReturnType<typeof remoteEntry>>; fingerprint: string; warnings?: string[] }
   const webdav = {
     test: vi.fn(async () => ({ ok: true, remotePathExists: true, latencyMs: 12, message: 'ok' })),
     pull: vi.fn(async (): Promise<PullResult> => ({ entries: [], fingerprint: 'fp' })),
@@ -185,6 +185,16 @@ describe('synchronizeWebdav', () => {
     expect((await synchronizeWebdav(repo, workspaceId)).state).toBe('conflict')
     expect(webdav.push).not.toHaveBeenCalled()
     expect(repo.listOutbox).not.toHaveBeenCalled()
+  })
+
+  test('reports v5 verification warnings until a clean pull', async () => {
+    const { webdav } = installDesktopMock()
+    seedWebdavSettings()
+    const { repo } = repository()
+    webdav.pull.mockResolvedValue({ entries: [], fingerprint: 'fp', warnings: ['v5 设备 peer 分段缺失'] })
+    expect((await synchronizeWebdav(repo, workspaceId)).issues?.v5Warnings).toBe(1)
+    webdav.pull.mockResolvedValue({ entries: [], fingerprint: 'fp', warnings: [] })
+    expect((await synchronizeWebdav(repo, workspaceId)).issues).toBeUndefined()
   })
 
   test('private records wait in the quarantine without a key, public ones sync, and the key brings them in', async () => {

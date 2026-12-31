@@ -1,0 +1,1 @@
+{"seq":1,"operationId":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee:1:1:reading_position:p-1","deviceId":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","ts":"2026-12-06T00:00:00.000Z","type":"reading_position","id":"p-1","op":"upsert","parent":null,"entryHash":"4040a6c8cde5c81cf727fd334611fb7f8d690cb1e5c0e513fa8df494be746882","payload":{"title":"","viewportOffsetFraction":1.0E-4,"$v4Ver":0}}

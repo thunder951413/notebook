@@ -11,6 +11,7 @@ import {
   ChevronRight16Regular,
   Delete20Regular,
   Document20Regular,
+  FullScreenMaximize20Regular,
   Link20Regular,
   MoreHorizontal20Regular,
   PanelLeft20Regular,
@@ -273,6 +274,10 @@ export function EditorWorkspacePane({
         </div>
         {(currentPage.updatedLabel || currentPageChildren.length > 0 || currentPage.tags.length > 0) && (
           <div className="paper-meta">
+            {pageNotebook && <button type="button" className="paper-location" aria-label="移动当前笔记"
+              title={`已放在「${currentPageIsPending ? '待处理' : pageNotebook.name}」，点击移动`} onClick={() => setMovePageRequest(currentPage)}>
+              {currentPageIsPending ? '待处理' : pageNotebook.name}
+            </button>}
             {currentPage.updatedLabel && <span className="paper-meta-item">更新于 {currentPage.updatedLabel}</span>}
             {currentPageChildren.length > 0 && <span className="paper-meta-item">{currentPageChildren.length} 篇子笔记</span>}
             {currentPage.tags.map((tag) => (
@@ -382,7 +387,10 @@ export function EditorWorkspacePane({
                 >
                   <ArrowReply20Regular />
                 </button>
-                <button type="button" className="toolbar-icon-button" aria-label="插入双链" title="插入双链" onClick={() => setReferencePickerOpen(true)}>
+                <button type="button" className="toolbar-icon-button enter-focus" aria-label="专注写作" title="专注写作（F11），按 Esc 退出" onClick={() => setFocusMode(true)}>
+                  <FullScreenMaximize20Regular />
+                </button>
+                <button type="button" className="toolbar-icon-button" aria-label="插入双链" title="插入双链，或输入 [[" onClick={() => setReferencePickerOpen(true)}>
                   <Link20Regular />
                 </button>
                 <button

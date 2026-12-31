@@ -18,3 +18,7 @@
 | `head-v5.json` | `schemaVersion: 5` 校验、128 KiB 硬上限、分段单调不重叠区间、快照与末尾序号一致性校验 |
 | `causal-v5.json` | 规范化排序 JSON `entryHash`（排除 `seq`/`ts` 保证重试幂等）、分段内容完整性校验、同父分叉真并发冲突识别 |
 | `pull-plan-v5.json` | 强/弱 ETag 304 短路、落后于快照时的快照+增量拉取、未提交孤儿分段不可见性、快照压缩触发阈值与 `writeProtocol: 5` 升级门禁 |
+
+### Reading position fractions
+
+`fraction-v5.jsonl` and `small-fraction-v5.jsonl` contain raw Kotlin output for 0.25 and 0.0001. Canonical hashing uses plain decimals even when the wire value contains an exponent. `legacy-android-v5.jsonl` retains the older Android hash for native compatibility tests.

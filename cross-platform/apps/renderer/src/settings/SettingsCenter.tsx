@@ -6,6 +6,7 @@ import { clearWebdavAppPassword, clearWebdavSyncPassword, getWebdavAppPassword, 
 import { inspectWebdavV5Status, testWebdavConnection, type WebdavV5StatusResult } from '../sync/webdavSync'
 import type { WebdavBlockedDevice } from '../sync/webdavIssues'
 import type { QuarantineReason, SyncQuarantineItem } from '@notebook/storage-renderer'
+import { desktopRestoreCode, type DesktopInventory } from '../sync/desktopRestore'
 import { serializeWebdavQrPayload } from '../sync/webdavQrConfig'
 import QRCode from 'qrcode'
 import type { LegacySyncMode } from '../sync/legacySshSync'
@@ -71,10 +72,11 @@ interface SettingsCenterProps {
   /** Self-service repair tools for WebDAV synchronization. */
   syncRepair?: {
     status: () => Promise<{ pending: number; conflictCopies: number }>
+    desktopInventory?: (includePrivate: boolean) => Promise<DesktopInventory>
     resetReadPositions: () => Promise<void>
     republishAll: () => Promise<number>
     /** Remote records set aside and devices whose journal cannot be read. */
-    issues: () => Promise<{ quarantined: number; blocked: WebdavBlockedDevice[]; items: SyncQuarantineItem[]; ownDeviceId: string }>
+    issues: () => Promise<{ quarantined: number; v5Warnings?: number; blocked: WebdavBlockedDevice[]; items: SyncQuarantineItem[]; ownDeviceId: string }>
     /** Keep a copy of this device's damaged journal, remove it and queue everything for publication again. */
     rebuildOwnJournal: () => Promise<{ backup?: string; floorSeq: number; republished: number }>
     retryIssues: () => Promise<number>
@@ -160,6 +162,8 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
   const [syncMessage, setSyncMessage] = useState<string>()
   const [syncMessageIsError, setSyncMessageIsError] = useState(false)
   const [migrating, setMigrating] = useState(false)
+  const [restoreInventory, setRestoreInventory] = useState<DesktopInventory>()
+  const [preparingRestore, setPreparingRestore] = useState(false)
   const [webdavQrOpen, setWebdavQrOpen] = useState(false)
   const [webdavQrDataUrl, setWebdavQrDataUrl] = useState<string>()
   const [webdavQrError, setWebdavQrError] = useState<string>()
@@ -188,6 +192,11 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
     document.addEventListener('keydown', handleKeyDown, true)
     return () => document.removeEventListener('keydown', handleKeyDown, true)
   }, [onClose, webdavQrOpen])
+  useEffect(() => {
+    if (!webdavQrOpen) { setWebdavQrDataUrl(undefined); return }
+    const timer = window.setTimeout(() => setWebdavQrOpen(false), 30 * 60_000)
+    return () => window.clearTimeout(timer)
+  }, [webdavQrOpen])
   useEffect(() => {
     if (!webdavQrOpen) return
     qrReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -408,7 +417,7 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
 
   const [repairStatus, setRepairStatus] = useState<{ pending: number; conflictCopies: number }>()
   const [repairing, setRepairing] = useState(false)
-  const [issueSnapshot, setIssueSnapshot] = useState<{ quarantined: number; blocked: WebdavBlockedDevice[]; items: SyncQuarantineItem[]; ownDeviceId: string }>()
+  const [issueSnapshot, setIssueSnapshot] = useState<{ quarantined: number; v5Warnings?: number; blocked: WebdavBlockedDevice[]; items: SyncQuarantineItem[]; ownDeviceId: string }>()
   useEffect(() => {
     if (page !== 'services' || !syncRepair) return
     let cancelled = false
@@ -542,6 +551,9 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
   }
 
   const selectV5RolloutMode = async (mode: V5RolloutMode) => {
+    if (savingSync || syncState === 'syncing') return
+    if (mode === 'dual-write' && webdavSettings.v5Mode !== mode &&
+        !await requestConfirm({ title: '开启实验性双写？', description: `双写会向「${webdavSettings.remotePath}」发布 v5 数据，扫码配对也会携带此设置。请确认这是独立测试目录，且已保留备份。`, confirmLabel: '开启双写' })) return
     const next = { ...webdavSettings, v5Mode: mode }
     setWebdavSettings(next)
     if (!next.baseUrl.trim() || !next.username.trim() || !next.remotePath.trim()) return
@@ -550,7 +562,9 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
       setWebdavSettings(saved)
       recordDiagnosticEvent({ level: 'info', category: 'settings', action: 'webdav-v5-mode', status: 'success', message: mode })
     } catch {
-      // Keep local draft when required connection fields are incomplete.
+      setWebdavSettings(webdavSettings)
+      setSyncMessage('同步模式保存失败，请重试')
+      setSyncMessageIsError(true)
     }
   }
 
@@ -576,8 +590,49 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
     }
   }
 
+  // A recovery code must describe the saved repository. Never change the
+  // desktop connection or pull remote edits as a side effect of creating one.
+  const showDesktopRestore = async () => {
+    if (!syncRepair?.desktopInventory || preparingRestore) return
+    setPreparingRestore(true)
+    setSyncMessage(undefined)
+    setSyncMessageIsError(false)
+    try {
+      const saved = loadWebdavSettings()
+      const password = await getWebdavAppPassword()
+      const secret = (await getWebdavSyncPassword()) ?? ''
+      if (!password || webdavSettings.baseUrl.trim().replace(/\/+$/, '') !== saved.baseUrl
+        || webdavSettings.username.trim() !== saved.username || webdavSettings.remotePath.trim() !== saved.remotePath
+        || (webdavSettings.v5Mode ?? 'off') !== (saved.v5Mode ?? 'off')
+        || (webdavAppPassword && password !== webdavAppPassword) || (webdavSyncPassword && secret !== webdavSyncPassword)) {
+        throw new Error('请先保存当前连接并完成一次同步，再生成手机重同步码。')
+      }
+      if (saved.v5Mode && saved.v5Mode !== 'off') throw new Error('从电脑重新同步仅支持稳定版 v4.1。')
+      const ensureReady = async () => {
+        const [state, issues] = await Promise.all([syncRepair.status(), syncRepair.issues()])
+        if (state.pending || syncState === 'conflict' || syncState === 'error' || issues.blocked.length || issues.quarantined || issues.v5Warnings) {
+          throw new Error('请先完成电脑同步并处理同步异常，再让手机重新下载。')
+        }
+      }
+      await ensureReady()
+      const inventory = await syncRepair.desktopInventory(Boolean(secret))
+      await ensureReady()
+      const code = desktopRestoreCode(saved, password, secret, inventory)
+      setWebdavQrDataUrl(await QRCode.toDataURL(code, { width: 480, margin: 4 }))
+      setRestoreInventory(inventory)
+      setWebdavQrError(undefined)
+      setWebdavQrOpen(true)
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : '无法生成手机重同步码')
+      setSyncMessageIsError(true)
+    } finally {
+      setPreparingRestore(false)
+    }
+  }
+
   /** Encode the current WebDAV configuration into a QR code for Android to scan. */
   const showWebdavQr = async () => {
+    setRestoreInventory(undefined)
     setSyncMessage(undefined)
     setSyncMessageIsError(false)
     try {
@@ -799,21 +854,27 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
               <div className="sync-settings-form">
                 <Switch aria-label="启用自动同步" checked={syncSettings.enabled} disabled={savingAutoSync} onChange={(_, data) => void toggleAutoSync(data.checked)} label={savingAutoSync ? '正在保存自动同步设置…' : '启用自动同步（关闭后仍可手动同步）'} />
                 {!desktop && <div className="sync-settings-result">浏览器通过 127.0.0.1:8787 的本机 Python 助手连接 WebDAV 同步；应用密码仅保存在当前标签会话。</div>}
-                  <label><span>WebDAV 服务器地址</span><Input value={webdavSettings.baseUrl} onChange={(_, data) => setWebdavSettings((current) => ({ ...current, baseUrl: data.value }))} placeholder="https://dav.jianguoyun.com/dav/" aria-label="WebDAV 服务器地址" /></label>
+                  <label><span>WebDAV 服务器地址</span><Input disabled={preparingRestore} value={webdavSettings.baseUrl} onChange={(_, data) => setWebdavSettings((current) => ({ ...current, baseUrl: data.value }))} placeholder="https://dav.jianguoyun.com/dav/" aria-label="WebDAV 服务器地址" /></label>
                   <div className="sync-ssh-grid">
-                    <label><span>用户名</span><Input value={webdavSettings.username} onChange={(_, data) => setWebdavSettings((current) => ({ ...current, username: data.value }))} placeholder="坚果云账号" aria-label="WebDAV 用户名" /></label>
-                    <label><span>应用密码</span><Input type="password" value={webdavAppPassword} onChange={(_, data) => setWebdavAppPassword(data.value)} placeholder={storedWebdavAppPassword ? (desktop ? '已由操作系统加密保存；留空保持不变' : '已保存在当前标签会话；留空保持不变') : '坚果云安全选项生成的应用密码'} aria-label="WebDAV 应用密码" /></label>
+                    <label><span>用户名</span><Input disabled={preparingRestore} value={webdavSettings.username} onChange={(_, data) => setWebdavSettings((current) => ({ ...current, username: data.value }))} placeholder="坚果云账号" aria-label="WebDAV 用户名" /></label>
+                    <label><span>应用密码</span><Input type="password" disabled={preparingRestore} value={webdavAppPassword} onChange={(_, data) => setWebdavAppPassword(data.value)} placeholder={storedWebdavAppPassword ? (desktop ? '已由操作系统加密保存；留空保持不变' : '已保存在当前标签会话；留空保持不变') : '坚果云安全选项生成的应用密码'} aria-label="WebDAV 应用密码" /></label>
                   </div>
-                  <label><span>远端同步目录</span><Input value={webdavSettings.remotePath} onChange={(_, data) => setWebdavSettings((current) => ({ ...current, remotePath: data.value }))} placeholder="notebook_backup" aria-label="远端同步目录" /></label>
-                  <label><span>隐私同步密钥</span><Input type="password" value={webdavSyncPassword} onChange={(_, data) => setWebdavSyncPassword(data.value)} placeholder={storedWebdavSyncPassword ? (desktop ? '已由操作系统加密保存；留空保持不变' : '已保存在当前标签会话；留空保持不变') : '与 Android 使用相同密钥，加密同步私密笔记、附件和历史'} aria-label="同步密码" /></label>
+                  <label><span>远端同步目录</span><Input disabled={preparingRestore} value={webdavSettings.remotePath} onChange={(_, data) => setWebdavSettings((current) => ({ ...current, remotePath: data.value }))} placeholder="notebook_backup" aria-label="远端同步目录" /></label>
+                  <label><span>隐私同步密钥</span><Input type="password" disabled={preparingRestore} value={webdavSyncPassword} onChange={(_, data) => setWebdavSyncPassword(data.value)} placeholder={storedWebdavSyncPassword ? (desktop ? '已由操作系统加密保存；留空保持不变' : '已保存在当前标签会话；留空保持不变') : '与 Android 使用相同密钥，加密同步私密笔记、附件和历史'} aria-label="同步密码" /></label>
                 <div className="sync-action-panel">
                   <div className="sync-action-heading"><strong>连接与同步</strong><span>先检测连接；日常多设备同步只使用 WebDAV。</span></div>
                   <div className="sync-primary-actions">
                     <Button disabled={savingSync || checkingServer || syncState === 'syncing'} onClick={() => void testWebdavServer()}>{checkingServer ? '正在检测…' : '检测服务器连接'}</Button>
                     <Button appearance="primary" disabled={savingSync || checkingServer || syncState === 'syncing'} onClick={() => void saveAndSync()}>{savingSync || syncState === 'syncing' ? '正在同步…' : '立即同步'}</Button>
-                    <Button appearance="secondary" disabled={savingSync || checkingServer || syncState === 'syncing'} onClick={() => void showWebdavQr()}>生成配置二维码</Button>
+                    <Button appearance="secondary" disabled={preparingRestore || savingSync || checkingServer || syncState === 'syncing'} onClick={() => void showWebdavQr()}>生成配置二维码</Button>
                   </div>
                 </div>
+                {syncRepair?.desktopInventory && <div className="sync-action-panel">
+                  <div className="sync-action-heading"><strong>以电脑为准，重新同步手机</strong><span>换手机或手机内容有误时使用。先在电脑完成同步，再扫码下载。核对一致后切换，手机原库保留。</span></div>
+                  <Button disabled={preparingRestore || savingSync || checkingServer || repairing || syncState === 'syncing'} onClick={() => void showDesktopRestore()}>
+                    {preparingRestore ? '正在核对笔记和附件…' : '生成手机重同步码'}
+                  </Button>
+                </div>}
                 {syncState === 'syncing' && syncProgress && <div className="sync-settings-result" role="status">{syncProgress}</div>}
                 <div className="sync-utility-actions">
                   {syncState === 'conflict' && <Button disabled={savingSync || checkingServer} onClick={() => void keepLocalAndSync()}>以本机为准解决冲突</Button>}
@@ -822,7 +883,7 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
                 </div>
                 <details className="sync-action-panel" open={(webdavSettings.v5Mode ?? 'off') !== 'off' || Boolean(v5Status) || undefined}>
                   <summary>实验特性：WebDAV v5 分段因果同步（阶段 C）</summary>
-                  <div className="sync-action-heading"><strong>协议灰度模式</strong><span>默认保持 v4.1 稳定日志；开启阶段 C 可在不破坏现有 v4 仓库的前提下校验或双写不可变 v5 分段与 gzip 快照。</span></div>
+                  <div className="sync-action-heading"><strong>协议灰度模式</strong><span>日常使用请选择 v4.1。只读模式仍会写入 v4。双写仅用于独立测试目录，请保留原始备份。</span></div>
                   <div className="settings-action-grid" role="radiogroup" aria-label="WebDAV v5 灰度模式">
                     <Button appearance={(webdavSettings.v5Mode ?? 'off') === 'off' ? 'primary' : 'subtle'} onClick={() => void selectV5RolloutMode('off')}>稳定默认（仅 v4.1）</Button>
                     <Button appearance={webdavSettings.v5Mode === 'read-only' ? 'primary' : 'subtle'} onClick={() => void selectV5RolloutMode('read-only')}>阶段 C 只读校验</Button>
@@ -857,8 +918,9 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
                 <Button disabled={repairing || savingSync || syncState === 'syncing'} onClick={() => void runRepair('reread')}>{repairing ? '正在修复…' : '重新读取全部云端记录'}</Button>
                 <Button disabled={repairing || savingSync || syncState === 'syncing'} onClick={() => void runRepair('republish')}>重新上传本机全部内容</Button>
               </div>
-              {issueSnapshot && (issueSnapshot.items.length > 0 || issueSnapshot.blocked.length > 0) && <div className="sync-issues" role="status">
+              {issueSnapshot && (issueSnapshot.items.length > 0 || issueSnapshot.blocked.length > 0 || issueSnapshot.v5Warnings) && <div className="sync-issues" role="status">
                 <strong>需要处理的同步问题</strong>
+                {issueSnapshot.v5Warnings && <p>v5 校验有 {issueSnapshot.v5Warnings} 条提示。请保留 v4 日志，重新同步并核对另一台设备上的内容。</p>}
                 {issueSnapshot.blocked.map((device) => device.deviceId === issueSnapshot.ownDeviceId
                   ? <p key={device.deviceId}>本机的云端同步日志异常（{blockedLabels[device.code]}），新的修改暂时无法上传。请选择下方“重建本机日志”。</p>
                   : <p key={device.deviceId}>设备 {device.deviceId.slice(0, 8)}：{blockedLabels[device.code]}。其余设备的同步不受影响；请在那台设备上打开应用，在同步设置中选择“重建本机日志”。</p>)}
@@ -949,10 +1011,10 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
       </div>
     </section>
     {webdavQrOpen && <div className="settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setWebdavQrOpen(false) }}>
-      <section ref={qrDialogRef} className="settings-dialog webdav-qr-dialog" role="dialog" aria-modal="true" aria-label="坚果云配置二维码">
-        <div className="webdav-qr-header"><h2>坚果云配置二维码</h2><Button ref={qrCloseButtonRef} appearance="subtle" onClick={() => setWebdavQrOpen(false)}>关闭</Button></div>
+      <section ref={qrDialogRef} className="settings-dialog webdav-qr-dialog" role="dialog" aria-modal="true" aria-label={restoreInventory ? '从电脑重新同步手机' : '坚果云配置二维码'}>
+        <div className="webdav-qr-header"><h2>{restoreInventory ? '从电脑重新同步手机' : '坚果云配置二维码'}</h2><Button ref={qrCloseButtonRef} appearance="subtle" onClick={() => setWebdavQrOpen(false)}>关闭</Button></div>
         {webdavQrDataUrl
-          ? <div className="webdav-qr-frame"><img src={webdavQrDataUrl} alt="坚果云 WebDAV 配置二维码" style={{ width: 260, height: 260 }} /></div>
+          ? <div className="webdav-qr-frame"><img src={webdavQrDataUrl} alt={restoreInventory ? '手机重同步码' : '坚果云 WebDAV 配置二维码'} style={{ width: restoreInventory ? 340 : 260, maxWidth: '100%', height: 'auto' }} /></div>
           : <div className="sync-settings-result error">{webdavQrError ?? '正在生成…'}</div>}
         <dl className="webdav-qr-summary">
           <dt>服务器地址</dt><dd>{webdavSettings.baseUrl.trim()}</dd>
@@ -960,8 +1022,10 @@ export function SettingsCenter({ initialPage = 'general', theme, themePreference
           <dt>远端目录</dt><dd>{webdavSettings.remotePath.trim()}</dd>
           <dt>隐私同步密钥</dt><dd>{webdavSyncPassword.trim() || storedWebdavSyncPassword ? '已包含' : '未配置'}</dd>
         </dl>
-        <p className="settings-note">使用移动端「设置 → 同步 → 扫码配置同步」或「设置与同步」中的扫描按钮扫码，即可自动填入服务器地址、用户名、应用密码、远端目录与隐私同步密钥并开始同步。</p>
-        <p className="settings-note error">⚠ 二维码包含 WebDAV 应用密码，扫描后请在坚果云安全选项重新生成应用密码，并清除本端已保存的应用密码；不要截图或转发二维码。</p>
+        {restoreInventory
+          ? <p className="settings-note">电脑有 {restoreInventory.pages} 篇笔记、{restoreInventory.tasks} 项待办、{restoreInventory.assets} 个附件。请在 30 分钟内使用新版手机端「同步设置 → 从电脑重新同步」扫码。期间请暂停编辑。</p>
+          : <p className="settings-note">手机端「同步设置 → 扫码配置」会合并两端更改。若要保留电脑内容并替换手机库，请关闭后选择“生成手机重同步码”。</p>}
+        <p className="settings-note error">二维码包含连接凭据，请勿截图或转发。关闭后立即隐藏。</p>
       </section>
     </div>}
   </div>

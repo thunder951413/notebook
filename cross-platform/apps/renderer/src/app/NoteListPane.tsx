@@ -20,6 +20,7 @@ import type { useNoteListBrowse } from '../hooks/useNoteListBrowse'
 import type { useWorkspaceData } from '../data/useWorkspaceData'
 import { DueBanner } from '../shell/DueBanner'
 import { listOrderLabels, type ListOrder } from '../shell/browse'
+import { findQuickCaptureTarget } from '../workspaceNavigation'
 import { keyHint } from '../shell/keys'
 import { requestConfirm } from '../components/confirmDialog'
 import { showToast } from '../components/toast'
@@ -202,7 +203,7 @@ export function NoteListPane({
   pendingFiling: PendingFiling
   openAISettings: () => void
   openPage: (pageId: string) => void
-  addTodo: (title: string) => Promise<void>
+  addTodo: (title: string) => Promise<boolean>
   activePage: string
   removeFromList: (page: PageSummary) => void
   directChildCounts: Map<string, number>
@@ -218,6 +219,12 @@ export function NoteListPane({
 }) {
   const { scopeTitle, scopeSubtitle, listScope, listOrder, listPages, searching, bannerItems, banner, listSections, listTerms, notebookName, listTimeOf, documentPages } = browseState
 
+  const creatingTask = useRef(false)
+  const quickTarget = findQuickCaptureTarget(notebooks)
+  const destination = listScope.kind === 'pending' ? '待处理'
+    : listScope.kind === 'notebook' ? scopeTitle
+    : notebooks.find(book => book.id === quickTarget?.notebookId)?.name
+  const createTitle = listScope.kind === 'tasks' ? '新建待办' : destination ? `新建笔记到「${destination}」` : '新建笔记本'
   return (
     <section className="note-list-pane" aria-label="笔记列表">
       <header className="note-list-header" data-tauri-drag-region>
@@ -270,7 +277,7 @@ export function NoteListPane({
             type="button"
             className="toolbar-icon-button"
             aria-label={listScope.kind === 'tasks' ? '新建待办' : '新建笔记'}
-            title={`${listScope.kind === 'tasks' ? '新建待办' : '新建笔记'}（${keyHint('newNote')}）`}
+            title={`${createTitle}（${keyHint('newNote')}）`}
             onClick={() => { void createInScope() }}
           >
             <Compose20Regular />
@@ -338,7 +345,12 @@ export function NoteListPane({
             event.preventDefault()
             const input = event.currentTarget.elements.namedItem('todo-title') as HTMLInputElement
             const title = input.value.trim()
-            if (title) void addTodo(title).then(() => { input.value = '' })
+            if (!title || creatingTask.current) return
+            creatingTask.current = true
+            const submitted = input.value
+            void addTodo(title).then(saved => {
+              if (saved && input.value === submitted) input.value = ''
+            }).finally(() => { creatingTask.current = false })
           }}
         >
           <span className="todo-check" aria-hidden="true" />
@@ -395,7 +407,7 @@ export function NoteListPane({
           ) : listScope.kind === 'pending' ? (
             <>
               <strong>待处理是空的</strong>
-              <span>{`点边栏的“新建笔记”或按 ${keyHint('newPendingNote')} 随手记下想法，AI 会帮你放到合适的笔记本。`}</span>
+              <span>{`点边栏的“随手记”或按 ${keyHint('newPendingNote')} 随手记下想法，AI 会帮你放到合适的笔记本。`}</span>
               <button type="button" onClick={() => { void createPendingNote() }}>新建笔记</button>
             </>
           ) : (

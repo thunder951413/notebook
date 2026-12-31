@@ -8,6 +8,8 @@ from fastapi import Depends, Header, HTTPException
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 from sqlalchemy import JSON, DateTime, Integer, LargeBinary, String, UniqueConstraint, delete, select
+from sqlalchemy import text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -31,7 +33,10 @@ class CurrentEntity(Base):
 
 class SyncEvent(Base):
     __tablename__ = "sync_events"
-    __table_args__ = (UniqueConstraint("workspace_id", "operation_id"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "operation_id"),
+        UniqueConstraint("workspace_id", "entity_type", "entity_id", "version"),
+    )
     cursor: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     workspace_id: Mapped[str] = mapped_column(String(64), index=True)
     operation_id: Mapped[str] = mapped_column(String(128))
@@ -117,26 +122,51 @@ class SyncStore:
         await self.engine.dispose()
 
     async def push(self, request: PushRequest) -> PushResponse:
+        # A concurrent insert can win the entity or operation key. Re-read the
+        # winner in a fresh transaction so retries return its original cursor.
+        try:
+            return await self._push_once(request)
+        except IntegrityError:
+            return await self._push_once(request)
+
+    async def _push_once(self, request: PushRequest) -> PushResponse:
         applied: list[AppliedChange] = []
         conflicts: list[Conflict] = []
         async with self.sessions.begin() as session:
+            if self.engine.dialect.name == "sqlite":
+                # Acquire SQLite's writer reservation before inspecting versions.
+                await session.execute(text("BEGIN IMMEDIATE"))
             for change in request.changes:
                 prior_event = await session.scalar(select(SyncEvent).where(SyncEvent.workspace_id == request.workspace_id, SyncEvent.operation_id == change.operation_id))
                 if prior_event:
                     applied.append(AppliedChange(operation_id=change.operation_id, entity_type=prior_event.entity_type, entity_id=prior_event.entity_id, version=prior_event.version, cursor=prior_event.cursor))
                     continue
                 key = {"workspace_id": request.workspace_id, "entity_type": change.entity_type, "entity_id": change.entity_id}
-                current = await session.get(CurrentEntity, key)
-                current_version = current.version if current else 0
-                if current_version != change.expected_version:
-                    conflicts.append(Conflict(operation_id=change.operation_id, entity_type=change.entity_type, entity_id=change.entity_id, expected_version=change.expected_version, current_version=current_version, current_payload=current.payload if current else {}))
-                    continue
-                version = current_version + 1
+                version = change.expected_version + 1
                 now = datetime.now(timezone.utc)
-                if current:
-                    current.version, current.operation, current.payload, current.updated_at = version, change.operation, change.payload, now
+                values = dict(version=version, operation=change.operation, payload=change.payload, updated_at=now)
+                if change.expected_version:
+                    changed = await session.execute(
+                        update(CurrentEntity).filter_by(**key, version=change.expected_version).values(**values)
+                    )
+                    accepted = changed.rowcount == 1
                 else:
-                    session.add(CurrentEntity(**key, version=version, operation=change.operation, payload=change.payload, updated_at=now))
+                    accepted = await session.get(CurrentEntity, key) is None
+                    if accepted:
+                        session.add(CurrentEntity(**key, **values))
+                if not accepted:
+                    replay = await session.scalar(select(SyncEvent).filter_by(
+                        workspace_id=request.workspace_id, operation_id=change.operation_id))
+                    if replay:
+                        applied.append(AppliedChange(operation_id=replay.operation_id, entity_type=replay.entity_type,
+                                                     entity_id=replay.entity_id, version=replay.version, cursor=replay.cursor))
+                        continue
+                    current = await session.get(CurrentEntity, key, populate_existing=True)
+                    conflicts.append(Conflict(operation_id=change.operation_id, entity_type=change.entity_type,
+                                              entity_id=change.entity_id, expected_version=change.expected_version,
+                                              current_version=current.version if current else 0,
+                                              current_payload=current.payload if current else {}))
+                    continue
                 event = SyncEvent(workspace_id=request.workspace_id, operation_id=change.operation_id, entity_type=change.entity_type, entity_id=change.entity_id, version=version, operation=change.operation, payload=change.payload, updated_at=now)
                 session.add(event)
                 await session.flush()

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   buildSegmentEntriesV5,
+  canonicalJsonV5,
   canClientWriteRepositoryV5,
   classifyCausalRelationV5,
   computeEntryHashV5,
@@ -32,6 +33,14 @@ function loadFixture<T>(name: string): T {
 }
 
 describe('WebDAV v5 shared sync-contract fixtures', () => {
+  it('accepts Android reading positions and writes plain decimal fractions', () => {
+    for (const name of ['fraction-v5.jsonl', 'small-fraction-v5.jsonl']) {
+      const text = fs.readFileSync(path.join(fixturesDir, name), 'utf8')
+      expect(parseSegmentV5(text, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 1, 1)).toHaveLength(1)
+    }
+    expect(canonicalJsonV5([-0, 1e-8, -1.2e21])).toBe('[0,0.00000001,-1200000000000000000000]')
+  })
+
   it('matches layout-v5.json paths', () => {
     const data = loadFixture<{
       cases: Array<{

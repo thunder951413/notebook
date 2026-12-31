@@ -6,7 +6,7 @@ import type { PlanApi } from '../ai/organizeApply'
 import type { InboxFiling } from '../ai-assistant/InboxDialog'
 import { fileInbox } from '../ai-assistant/fileInbox'
 import { useInbox } from '../ai-assistant/useInbox'
-import { findQuickCaptureTarget } from '../workspaceNavigation'
+import { findQuickCaptureTarget, isPendingNotebook } from '../workspaceNavigation'
 import type { ListScope } from '../shell/Sidebar'
 import type { OpenPageOptions } from '../hooks/usePageNavigation'
 import { showToast } from '../components/toast'
@@ -167,7 +167,15 @@ export function useNoteCreationFlows(options: NoteCreationFlowsOptions) {
       expandPage: (pageId) => setExpandedPageIds((current) => (current.has(pageId) ? current : new Set([...current, pageId]))),
     })
 
+  const openingDaily = useRef(false)
   const openDailyNote = async () => {
+    if (openingDaily.current) return
+    openingDaily.current = true
+    try { await openOrCreateDailyNote() }
+    catch (error) { showToast(error instanceof Error ? error.message : '无法打开日记', { kind: 'error' }) }
+    finally { openingDaily.current = false }
+  }
+  const openOrCreateDailyNote = async () => {
     const now = new Date()
     const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(now).replaceAll('/', '-')
     const title = `${date} 日记`
@@ -176,15 +184,22 @@ export function useNoteCreationFlows(options: NoteCreationFlowsOptions) {
       openRecentPage(existing.id)
       return
     }
-    const targetNotebook =
-      notebooks.find((notebook) => notebook.sections.some((section) => section.id === currentSection?.id) && !notebook.locked)
-      ?? notebooks.find((notebook) => !notebook.locked)
-    if (!targetNotebook) return
+    const available = notebooks.filter(book => !book.locked && !isPendingNotebook(book.id))
+    // The global shortcut should keep a journal together even when today's
+    // first open page belongs to another project.
+    const roots = accessiblePages.filter(page => page.kind !== 'task' && !page.parentPageId && page.title === '日记')
+    const journalSections = new Set(roots.map(page => page.sectionId))
+    const previous = available.find(book => book.sections.some(section => journalSections.has(section.id)))
+    const preferredId = findQuickCaptureTarget(available)?.notebookId
+    const targetNotebook = previous ?? available.find(book => book.id === preferredId) ?? available[0]
+    if (!targetNotebook) {
+      showToast('请先创建一个普通笔记本来保存日记')
+      setCreateRequest('notebook')
+      return
+    }
     const targetSectionIds = new Set(targetNotebook.sections.map((section) => section.id))
-    const journalRoot = accessiblePages.find(
-      (page) => page.kind !== 'task' && !page.parentPageId && targetSectionIds.has(page.sectionId) && page.title === '日记',
-    )
-    let sectionId = journalRoot?.sectionId ?? currentSection?.id ?? targetNotebook.sections[0]?.id
+    const journalRoot = roots.find(page => targetSectionIds.has(page.sectionId))
+    let sectionId = journalRoot?.sectionId
     let parentPageId = journalRoot?.id
     if (!journalRoot) {
       const createdRoot = await createSection(targetNotebook.id, '日记')
@@ -288,13 +303,15 @@ export function useNoteCreationFlows(options: NoteCreationFlowsOptions) {
     const sectionId = activeSection || findQuickCaptureTarget(notebooks)?.sectionId
     if (!sectionId) {
       showToast('请先创建一个笔记本', { kind: 'error' })
-      return
+      return false
     }
     try {
       const id = await createPage(sectionId, 'task')
       await updatePage(id, { title })
+      return true
     } catch (error) {
       showToast(error instanceof Error ? error.message : '无法添加待办', { kind: 'error' })
+      return false
     }
   }
 

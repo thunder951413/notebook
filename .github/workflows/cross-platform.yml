@@ -18,35 +18,7 @@ on:
 
 jobs:
   quality:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-        with: { version: 11.9.0 }
-      - uses: actions/setup-node@v5
-        with: { node-version: 24, cache: pnpm, cache-dependency-path: cross-platform/pnpm-lock.yaml }
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.12', cache: pip, cache-dependency-path: cross-platform/services/ai/pyproject.toml }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "cross-platform/crates/notebook-sync\ncross-platform/crates/notebook-automation" }
-      - name: Install dependencies
-        working-directory: cross-platform
-        run: pnpm install --frozen-lockfile
-      - name: Lint, typecheck, test and build
-        working-directory: cross-platform
-        run: pnpm lint && pnpm typecheck && pnpm test && pnpm build
-      - name: Rust sync protocol (shared fixtures) and automation API
-        working-directory: cross-platform
-        run: |
-          cargo test --manifest-path crates/notebook-sync/Cargo.toml
-          cargo test --manifest-path crates/notebook-automation/Cargo.toml
-      - name: Test Python AI service
-        working-directory: cross-platform/services/ai
-        run: |
-          python -m pip install -e '.[test]'
-          pytest -q
+    uses: ./.github/workflows/quality.yml
 
   tauri-app:
     needs: quality

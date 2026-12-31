@@ -391,8 +391,21 @@ def _put_object(session: requests.Session, settings: WebdavConnection, hash_valu
         raise RuntimeError("对象超过 100 MB 上限")
     root = _safe_remote_path(settings.remotePath)
     target = f"{root}/objects/{hash_value[:2]}/{hash_value}"
-    if _exists(session, settings, target):
-        return
+    if hashlib.sha256(data).hexdigest() != hash_value.lower():
+        raise ValueError("本地对象 SHA-256 校验失败")
+    with session.get(_url(settings, target), stream=True, timeout=(15, 120)) as existing:
+        if existing.status_code == 200:
+            digest = hashlib.sha256()
+            size = 0
+            for chunk in existing.iter_content(65536):
+                size += len(chunk)
+                if size > len(data):
+                    break
+                digest.update(chunk)
+            if size == len(data) and digest.hexdigest() == hash_value.lower():
+                return
+        elif existing.status_code != 404:
+            _fail(existing, "读取已有对象失败")
     _ensure_directory(session, settings, f"{root}/objects/{hash_value[:2]}")
     response = session.put(_url(settings, target), data=data, timeout=(15, 600))
     if response.status_code not in {200, 201, 204}:
@@ -450,6 +463,14 @@ def _append_journal(session: requests.Session, settings: WebdavConnection, devic
 def push_repository(request: WebdavPushRequest) -> WebdavPushResult:
     """Objects are published before the journal, mirroring the Electron IPC handler."""
     session = _session(request.settings)
+    root = _safe_remote_path(request.settings.remotePath)
+    response = session.get(_url(request.settings, f"{root}/protocol.json"), timeout=(15, 60))
+    if response.status_code == 200:
+        manifest = response.json()
+        if manifest.get("writeProtocol") != 4 or manifest.get("readProtocol") not in (4, 5):
+            raise RuntimeError("远端协议不允许 v4 写入，请使用支持该协议的客户端")
+    elif response.status_code != 404:
+        _fail(response, "无法核对远端写入协议")
     for obj in request.objects:
         _put_object(session, request.settings, obj.hash, base64.b64decode(obj.dataBase64, validate=True))
     return _append_journal(session, request.settings, request.deviceId, request.entries)

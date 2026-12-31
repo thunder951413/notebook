@@ -2,9 +2,12 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SettingsCenter } from './SettingsCenter'
 
-function renderSettingsCenter() {
+import { saveWebdavSettings } from '../sync/webdavSettings'
+
+function renderSettingsCenter(syncRepair?: React.ComponentProps<typeof SettingsCenter>['syncRepair']) {
   return render(
     <SettingsCenter
+      syncRepair={syncRepair}
       initialPage="services"
       theme="light"
       themePreference="system"
@@ -43,6 +46,33 @@ describe('SettingsCenter WebDAV QR code', () => {
     window.localStorage.clear()
     window.sessionStorage.clear()
     vi.restoreAllMocks()
+  })
+
+  test('only builds a separate restore QR after saving the connection and clearing pending changes', async () => {
+    await saveWebdavSettings({ baseUrl: 'https://example.invalid', username: 'test', remotePath: 'test' }, 'secret')
+    const desktopInventory = vi.fn(async () => ({ pages: 2, tasks: 1, assets: 3, digest: 'a'.repeat(64) }))
+    let pending = 1
+    renderSettingsCenter({
+      status: async () => ({ pending, conflictCopies: 0 }), desktopInventory,
+      issues: async () => ({ blocked: [], items: [], quarantined: 0, ownDeviceId: 'fixture' }),
+      republishAll: vi.fn(), resetReadPositions: vi.fn(), rebuildOwnJournal: vi.fn(), retryIssues: vi.fn(), dismissIssues: vi.fn(),
+    })
+    const open = () => fireEvent.click(screen.getByRole('button', { name: '生成手机重同步码' }))
+    open()
+    await screen.findByText(/请先完成电脑同步/)
+    pending = 0
+    const user = screen.getByLabelText('WebDAV 用户名')
+    fireEvent.change(user, { target: { value: 'unsaved' } })
+    open()
+    await screen.findByText(/请先保存当前连接/)
+    expect(desktopInventory).not.toHaveBeenCalled()
+    fireEvent.change(user, { target: { value: 'test' } })
+    open()
+    const qr = await screen.findByRole('dialog', { name: '从电脑重新同步手机' })
+    expect(within(qr).getByRole('img', { name: '手机重同步码' })).toBeVisible()
+    expect(qr).toHaveTextContent('2 篇笔记、1 项待办、3 个附件')
+    expect(qr).not.toHaveTextContent('secret')
+    expect(desktopInventory).toHaveBeenCalledOnce()
   })
 
   test('shows validation error when generating QR code with missing credentials', async () => {

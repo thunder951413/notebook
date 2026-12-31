@@ -4,6 +4,8 @@ import {
   ArrowCollapseAll16Regular,
   ArrowSync20Regular,
   CheckmarkCircle20Regular,
+  CalendarLtr16Regular,
+  Clock16Regular,
   Compose16Regular,
   Delete20Regular,
   Dismiss12Regular,
@@ -82,7 +84,11 @@ export interface SidebarProps {
   onSettings: () => void
   onHide: () => void
   onNewNotebook: () => void
-  /** 新建笔记 without choosing a place: it goes to 待处理. */
+  recentNotes: Array<{ id: string; label: string; location: string | undefined }>
+  onResume: (id: string) => void
+  onFind: () => void
+  onToday: () => void
+  onQuickTask: () => void
   onNewNote?: () => void
   onCollapseAll?: () => void
   canCollapseAll?: boolean
@@ -100,7 +106,7 @@ export interface SidebarProps {
  * Source list in the frosted window material (Apple Notes / Mail): smart
  * collections, notebooks with their page trees, tags, and the sync state.
  */
-export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, settingsRef, onSettings, onHide, onNewNotebook, onNewNote, onCollapseAll, canCollapseAll = false, onLocateActive, canLocateActive = false, treeFilter = '', onTreeFilterChange, resizer, assistantOpen = false, assistantBadge, onAssistant }: SidebarProps) {
+export function Sidebar({ recentNotes, onResume, onFind, onToday, onQuickTask, scope, onScope, counts, tags, notebooks, syncStatus, settingsRef, onSettings, onHide, onNewNotebook, onNewNote, onCollapseAll, canCollapseAll = false, onLocateActive, canLocateActive = false, treeFilter = '', onTreeFilterChange, resizer, assistantOpen = false, assistantBadge, onAssistant }: SidebarProps) {
   const [allTags, setAllTags] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const filterInputRef = useRef<HTMLInputElement>(null)
@@ -110,16 +116,33 @@ export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, s
     <div className="sidebar-titlebar" data-tauri-drag-region>
       <button type="button" className="toolbar-icon-button" aria-label="隐藏边栏" title={`隐藏边栏（${keyHint('sidebar')}）`} onClick={onHide}><PanelLeft20Regular /></button>
     </div>
+    <div className="sidebar-quick" role="group" aria-label="快捷操作">
+      <button type="button" className="capture-action" aria-label="随手记" title={`写到待处理（${keyHint('newPendingNote')}）`} onClick={onNewNote}>
+        <Compose16Regular />随手记<small>存入待处理</small>
+      </button>
+      <button type="button" onClick={onFind} title={`搜索所有笔记的标题和正文（${keyHint('fullText')}）`}><Search16Regular />全文搜索</button>
+      <button type="button" onClick={onToday} title="打开或新建今天的日记"><CalendarLtr16Regular />今日日记</button>
+    </div>
     <div className="sidebar-scroll">
       <div className="sidebar-group" role="group" aria-label="笔记">
         <SidebarItem icon={<DocumentMultiple20Regular />} label="全部笔记" count={counts.all} selected={!assistantOpen && scope.kind === 'all'} onClick={() => onScope({ kind: 'all' })} />
         <SidebarItem icon={<ArrowSync20Regular />} label="最近同步" count={counts.recent} selected={!assistantOpen && scope.kind === 'recent'} onClick={() => onScope({ kind: 'recent' })} />
         <SidebarItem icon={<Pin20Regular />} label="置顶" count={counts.favorites} selected={!assistantOpen && scope.kind === 'favorites'} onClick={() => onScope({ kind: 'favorites' })} />
         <SidebarItem icon={<MailInbox20Regular />} label="待处理" count={counts.pending} badge={counts.pendingBadge} selected={!assistantOpen && scope.kind === 'pending'} onClick={() => onScope({ kind: 'pending' })} />
-        <SidebarItem icon={<CheckmarkCircle20Regular />} label="待办" count={counts.tasks} badge={counts.taskBadge} badgeTone={counts.taskOverdue ? 'alert' : 'normal'} selected={!assistantOpen && scope.kind === 'tasks'} onClick={() => onScope({ kind: 'tasks' })} />
+        <div className="sidebar-task-row">
+          <SidebarItem icon={<CheckmarkCircle20Regular />} label="待办" count={counts.tasks} badge={counts.taskBadge} badgeTone={counts.taskOverdue ? 'alert' : 'normal'} selected={!assistantOpen && scope.kind === 'tasks'} onClick={() => onScope({ kind: 'tasks' })} />
+          <button type="button" className="quick-task" title="快速添加待办" aria-label="快速添加待办" onClick={onQuickTask}><Add16Regular /></button>
+        </div>
         <SidebarItem icon={<Delete20Regular />} label="回收站" count={counts.trash || undefined} selected={!assistantOpen && scope.kind === 'trash'} onClick={() => onScope({ kind: 'trash' })} />
         {onAssistant && <SidebarItem icon={<Sparkle20Regular />} label="AI 助手" badge={assistantBadge} selected={assistantOpen} onClick={onAssistant} />}
       </div>
+      {recentNotes.length > 0 && <div className="sidebar-group" role="group" aria-label="最近打开">
+        <div className="sidebar-group-title">最近打开</div>
+        {recentNotes.map(note => <button key={note.id} className="sidebar-item resume-note" type="button"
+          onClick={() => onResume(note.id)} title={[note.location, note.label].filter(Boolean).join(' / ')}>
+          <Clock16Regular /><span className="sidebar-item-label">{note.label}</span>
+        </button>)}
+      </div>}
       <div className="sidebar-group sidebar-notebooks-group" role="group" aria-label="笔记本">
         <div className="sidebar-group-title">
           <span>笔记本</span>
@@ -155,7 +178,6 @@ export function Sidebar({ scope, onScope, counts, tags, notebooks, syncStatus, s
               disabled={!canCollapseAll}
               onClick={onCollapseAll}
             ><ArrowCollapseAll16Regular /></button>}
-            {onNewNote && <button type="button" className="sidebar-group-action" aria-label="新建笔记" title={`新建笔记（${keyHint('newPendingNote')}）：先放到待处理，AI 自动归类`} onClick={onNewNote}><Compose16Regular /></button>}
             <button type="button" className="sidebar-group-action" aria-label="新建笔记本" title="新建笔记本" onClick={onNewNotebook}><Add16Regular /></button>
           </div>
         </div>

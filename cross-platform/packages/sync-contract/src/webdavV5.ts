@@ -116,7 +116,18 @@ const utf8Encoder = new TextEncoder()
  * Kotlin so `entryHash` is byte-identical across runtimes and retries.
  */
 export function canonicalJsonV5(value: unknown): string {
-  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('v5 数值超出范围')
+    const text = String(value)
+    if (!text.includes('e')) return text
+    const [mantissa, exponent] = Math.abs(value).toExponential().split('e')
+    const digits = mantissa!.replace('.', '')
+    const point = Number(exponent) + 1
+    const sign = value < 0 ? '-' : ''
+    return point <= 0 ? sign + '0.' + '0'.repeat(-point) + digits
+      : sign + digits.padEnd(point, '0')
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
     return JSON.stringify(value)
   }
   if (Array.isArray(value)) {

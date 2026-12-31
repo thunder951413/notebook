@@ -14,6 +14,8 @@ test('three panes: sidebar collections, note list and editor', async () => {
   expect(within(noteList).getAllByText('Notebook Next 产品愿景').length).toBeGreaterThanOrEqual(1)
   expect(await screen.findByLabelText('页面正文')).toBeInTheDocument()
   expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景')
+  expect(screen.queryByRole('complementary', { name: '大纲与引用' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '大纲' }))
   expect(screen.getByRole('complementary', { name: '大纲与引用' })).toBeInTheDocument()
   // The outline panel is lazily loaded.
   expect(await screen.findByRole('region', { name: '页面大纲' })).toBeInTheDocument()
@@ -42,12 +44,11 @@ test('three panes: sidebar collections, note list and editor', async () => {
   fireEvent.click(within(screen.getByRole('region', { name: '笔记列表' })).getByRole('button', { name: '新建笔记' }))
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('无标题页面'))
   expect(await screen.findByLabelText('页面正文')).toBeInTheDocument()
-  // The sidebar's notebook follows the open note: the new one lives in the
-  // quick-capture notebook, so the team notebook is chosen to reach its tree.
+  // A scope change can auto-open the first page in that notebook. Jump
+  // directly so the previous visit is unambiguously the new note.
   const navigation = screen.getByRole('navigation', { name: '导航' })
   expect(within(navigation).getByRole('button', { name: '我的笔记本' })).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(within(navigation).getByRole('button', { name: '产品团队' }))
-  fireEvent.click(await within(navigation).findByRole('treeitem', { name: 'Notebook Next 产品愿景' }))
+  fireEvent.click(within(screen.getByRole('region', { name: '笔记列表' })).getByText('Notebook Next 产品愿景'))
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景'), { timeout: 5000 })
   const backPageButton = screen.getByRole('button', { name: '后退到上一笔记' })
   const forwardPageButton = screen.getByRole('button', { name: '前进到下一笔记' })
@@ -57,6 +58,11 @@ test('three panes: sidebar collections, note list and editor', async () => {
   expect(forwardPageButton).toBeEnabled()
   fireEvent.click(forwardPageButton)
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景'), { timeout: 5000 })
+
+  fireEvent.click(within(navigation).getByRole('button', { name: '我的笔记本' }))
+  fireEvent.click(within(navigation).getByRole('button', { name: '产品团队' }))
+  fireEvent.click(await within(navigation).findByRole('treeitem', { name: 'Notebook Next 产品愿景' }))
+  await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景'))
 
   fireEvent.keyDown(window, { key: 'p', metaKey: true })
   let commandPalette = screen.getByRole('dialog', { name: '命令面板' })
@@ -291,7 +297,7 @@ test('three panes: sidebar collections, note list and editor', async () => {
   expect(container.querySelector('.workspace-grid')).toHaveClass('sidebar-open')
 
   // Todos: badge counts actionable items; rows have a completion circle.
-  fireEvent.click(within(screen.getByRole('navigation', { name: '导航' })).getByRole('button', { name: /待办/ }))
+  fireEvent.click(within(screen.getByRole('navigation', { name: '导航' })).getByRole('button', { name: /^待办/ }))
   const todoList = screen.getByRole('region', { name: '笔记列表' })
   expect(within(todoList).getByRole('heading', { name: '待办' })).toBeInTheDocument()
   expect(within(todoList).getAllByRole('button', { name: '标记为完成' }).length).toBeGreaterThanOrEqual(1)
@@ -310,7 +316,7 @@ test('three panes: sidebar collections, note list and editor', async () => {
   // Switching to To-dos folds notebook trees shut; expanding a notebook opens
   // its inline accordion, and clicking a page from the tree hides the duplicate
   // note list and leaves To-dos.
-  fireEvent.click(within(screen.getByRole('navigation', { name: '导航' })).getByRole('button', { name: /待办/ }))
+  fireEvent.click(within(screen.getByRole('navigation', { name: '导航' })).getByRole('button', { name: /^待办/ }))
   expect(container.querySelector('.sidebar-page-tree')).toBeNull()
   fireEvent.click(within(screen.getByRole('navigation', { name: '导航' })).getByRole('button', { name: '产品团队' }))
   fireEvent.click(container.querySelector('.sidebar-page-tree [role="treeitem"]') as HTMLElement)
@@ -395,13 +401,13 @@ test('a new notebook opens empty and its first page lands in it', async () => {
   expect(container.querySelector('.breadcrumb')).toHaveTextContent('读书笔记')
 })
 
-test('新建笔记 beside 新建笔记本 writes into 待处理 without asking where', async () => {
+test('随手记 writes into 待处理 without asking where', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: (query: string) => ({ matches: query.includes('1301px'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }) })
   render(<FluentProvider theme={webLightTheme}><App /></FluentProvider>)
   await screen.findByLabelText('页面正文')
   const navigation = screen.getByRole('navigation', { name: '导航' })
-  fireEvent.click(within(navigation).getByRole('button', { name: '新建笔记' }))
+  fireEvent.click(within(navigation).getByRole('button', { name: '随手记' }))
 
   // The note opens for writing at once. 待处理 is a collection with a count;
   // the notebook tree does not list it as a notebook.
@@ -469,4 +475,30 @@ test('focus accordion, directory micro-tools and editorial font toggle keep navi
   const moreMenu = screen.getByRole('dialog', { name: '更多操作' })
   fireEvent.click(within(moreMenu).getByRole('button', { name: '书刊衬线' }))
   expect(appShell).toHaveAttribute('data-editor-font', 'serif')
+}, 30_000)
+
+test('resume a note, search, focus and add a task from the sidebar', async () => {
+  window.localStorage.clear()
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  render(<FluentProvider theme={webLightTheme}><App /></FluentProvider>)
+  await screen.findByLabelText('页面正文')
+  const sidebar = within(screen.getByRole('navigation', { name: '导航' }))
+  const list = screen.getByRole('region', { name: '笔记列表' })
+  fireEvent.click(within(list).getByText('AI 工作流设计'))
+  const recent = within(await sidebar.findByRole('group', { name: '最近打开' }))
+  fireEvent.click(recent.getByRole('button', { name: 'Notebook Next 产品愿景' }))
+  await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景'))
+  fireEvent.click(screen.getByRole('button', { name: '专注写作' }))
+  fireEvent.click(await screen.findByRole('button', { name: '退出聚焦模式' }))
+  fireEvent.click(sidebar.getByRole('button', { name: '全文搜索' }))
+  fireEvent.keyDown(await screen.findByRole('textbox', { name: '全文搜索' }), { key: 'Escape' })
+  const daily = sidebar.getByRole('button', { name: '今日日记' })
+  fireEvent.click(daily)
+  fireEvent.click(daily)
+  await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue(
+    new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).replaceAll('/', '-') + ' 日记',
+  ), { timeout: 5000 })
+  expect(within(list).getAllByText(/^\d{4}-\d{2}-\d{2} 日记$/)).toHaveLength(1)
+  fireEvent.click(sidebar.getByRole('button', { name: '快速添加待办' }))
+  await waitFor(() => expect(screen.getByLabelText('添加待办')).toHaveFocus())
 }, 30_000)

@@ -223,8 +223,19 @@ def test_push_publishes_objects_before_the_journal(webdav_server: FakeWebdavServ
         get_object(WebdavObjectRequest(settings=settings, hash="cd" * 32))
     object_path = f"notebook_backup/objects/{hash_value[:2]}/{hash_value}"
     before = webdav_server.puts.count(object_path)
-    push_repository(WebdavPushRequest(settings=settings, deviceId=DEVICE_A, entries=[], objects=[PushObject(hash=hash_value, dataBase64=base64.b64encode(b"different").decode())]))
+    request = WebdavPushRequest(settings=settings, deviceId=DEVICE_A, entries=[],
+                                objects=[PushObject(hash=hash_value, dataBase64=base64.b64encode(object_bytes).decode())])
+    push_repository(request)
     assert webdav_server.puts.count(object_path) == before
+    webdav_server.files[object_path] = bytes(len(object_bytes))
+    push_repository(request)
+    assert webdav_server.files[object_path] == object_bytes
+    request.objects[0].dataBase64 = base64.b64encode(b"different").decode()
+    with pytest.raises(ValueError, match="SHA-256"):
+        push_repository(request)
+    webdav_server.files["notebook_backup/protocol.json"] = b'{"readProtocol":5,"writeProtocol":5}'
+    with pytest.raises(RuntimeError, match="v4"):
+        push_repository(request)
 
 
 def test_head_checksum_and_bounded_revision_ring(webdav_server: FakeWebdavServer, monkeypatch) -> None:

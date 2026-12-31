@@ -565,6 +565,9 @@ async function pullWebdavOnce(
   // A missing own journal is healed by republishing, so it is not a problem to report.
   const blocked = (pulled.blocked ?? []).filter((item) => !(item.deviceId === ownDeviceId && item.code === 'journal-missing'))
   saveBlockedDevices(repositoryKey, blocked)
+  const warningCount = pulled.warnings?.filter(message => message.startsWith('v5 ')).length ?? 0
+  if (warningCount) v5Warnings.set(repositoryKey, warningCount)
+  else v5Warnings.delete(repositoryKey)
   for (const item of blocked) recordDiagnosticEvent({ level: 'warning', category: 'sync', action: 'device-blocked', status: 'failed', message: `${item.deviceId} · ${item.code} · ${item.message}`.slice(0, 300) })
   // Read positions advance only across entries that are durably applied.
   const seqs = { ...storedSeqs }
@@ -761,16 +764,20 @@ export async function rebuildWebdavOwnJournal(repository: DexieNotebookRepositor
 }
 
 /** What still needs attention in this repository, for the status line and the issues panel. */
+const v5Warnings = new Map<string, number>()
+
 export async function webdavSyncIssues(repository: DexieNotebookRepository): Promise<WebdavSyncIssues> {
   const quarantined = typeof repository.countQuarantine === 'function' ? await repository.countQuarantine() : 0
-  return { quarantined, blocked: loadBlockedDevices(webdavFingerprint(loadWebdavSettings())) }
+  const key = webdavFingerprint(loadWebdavSettings())
+  const warnings = v5Warnings.get(key)
+  return { quarantined, blocked: loadBlockedDevices(key), ...(warnings ? { v5Warnings: warnings } : {}) }
 }
 
 export async function synchronizeWebdav(repository: DexieNotebookRepository, workspaceId: string, signal?: AbortSignal, scope?: { pageId: string }, mode: 'bidirectional' | 'pull' | 'push' = 'bidirectional', onProgress?: (message: string) => void): Promise<WebdavSyncResult> {
   const result = await runWebdavSync(repository, workspaceId, signal, scope, mode, onProgress)
   if (result.state === 'offline') return result
   const issues = await webdavSyncIssues(repository)
-  if (!issues.quarantined && !issues.blocked.length) return result
+  if (!issues.quarantined && !issues.blocked.length && !issues.v5Warnings) return result
   recordDiagnosticEvent({ level: 'warning', category: 'sync', action: 'issues', status: 'info', message: describeIssues(issues) })
   return { ...result, issues }
 }

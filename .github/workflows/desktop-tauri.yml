@@ -28,14 +28,25 @@ on:
       publish:
         description: 'Publish on the GitHub Release (off: installers are only kept as build artifacts)'
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: desktop-tauri-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+
 jobs:
+  quality:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/quality.yml
+
   macos:
+    needs: quality
+    outputs:
+      mac: ${{ steps.package.outputs.mac }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -50,10 +61,11 @@ jobs:
       - name: Resolve version
         shell: bash
         run: |
-          version="${{ inputs.version || github.ref_name }}"
+          version="$RELEASE_VERSION"
           version="${version#desktop-v}"
           version="${version#v}"
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Invalid version: $version" >&2; exit 1; fi
+          test "$version" = "$(node -p "require('./cross-platform/apps/tauri/package.json').version")"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=desktop-v$version" >> "$GITHUB_ENV"
       - name: Install dependencies
@@ -72,7 +84,10 @@ jobs:
         env:
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: pnpm exec tauri build --bundles app --config "{\"version\":\"$VERSION\"}"
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
       - name: Package and sign checksums
+        id: package
         env:
           NOTEBOOK_UPDATE_SIGNING_KEY: ${{ secrets.NOTEBOOK_UPDATE_SIGNING_KEY }}
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
@@ -85,8 +100,10 @@ jobs:
           codesign --verify --deep --strict "$bundle"
           ditto -c -k --keepParent "$bundle" Notebook-macos-arm64.zip
           shasum -a 256 Notebook-macos-arm64.zip | awk '{print $1"  Notebook-macos-arm64.zip"}' > Notebook-macos-arm64.zip.sha256
+          echo "mac=$(cut -d' ' -f1 Notebook-macos-arm64.zip.sha256)" >> "$GITHUB_OUTPUT"
           cat Notebook-macos-arm64.zip.sha256
           if [ -n "${NOTEBOOK_UPDATE_SIGNING_KEY:-}" ]; then
+            python3 -m pip install --quiet cryptography
             python3 - Notebook-macos-arm64.zip.sha256 Notebook-macos-arm64.zip.sig <<'PY'
           import base64, os, sys
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -129,9 +146,13 @@ jobs:
           fi
           upload_files=(Notebook-macos-arm64.zip Notebook-macos-arm64.zip.sha256 Notebook-sourcemaps.zip)
           if [ -f Notebook-macos-arm64.zip.sig ]; then upload_files+=(Notebook-macos-arm64.zip.sig); fi
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
+    needs: quality
+    outputs:
+      windows: ${{ steps.package.outputs.windows }}
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -148,10 +169,11 @@ jobs:
         with: { workspaces: cross-platform/apps/tauri/src-tauri }
       - name: Resolve version
         run: |
-          version="${{ inputs.version || github.ref_name }}"
+          version="$RELEASE_VERSION"
           version="${version#desktop-v}"
           version="${version#v}"
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Invalid version: $version" >&2; exit 1; fi
+          test "$version" = "$(node -p "require('./cross-platform/apps/tauri/package.json').version")"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=desktop-v$version" >> "$GITHUB_ENV"
       - name: Install dependencies
@@ -168,7 +190,10 @@ jobs:
         env:
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: pnpm exec tauri build --bundles nsis --config "{\"version\":\"$VERSION\"}"
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
       - name: Package and sign checksums
+        id: package
         env:
           NOTEBOOK_UPDATE_SIGNING_KEY: ${{ secrets.NOTEBOOK_UPDATE_SIGNING_KEY }}
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
@@ -177,6 +202,7 @@ jobs:
           echo "Installer: $installer"
           cp "$installer" Notebook-windows-x64-setup.exe
           sha256sum Notebook-windows-x64-setup.exe | awk '{print $1"  Notebook-windows-x64-setup.exe"}' > Notebook-windows-x64-setup.exe.sha256
+          echo "windows=$(cut -d' ' -f1 Notebook-windows-x64-setup.exe.sha256)" >> "$GITHUB_OUTPUT"
           cat Notebook-windows-x64-setup.exe.sha256
           if [ -n "${NOTEBOOK_UPDATE_SIGNING_KEY:-}" ]; then
             python -m pip install --quiet cryptography
@@ -219,9 +245,14 @@ jobs:
           fi
           upload_files=(Notebook-windows-x64-setup.exe Notebook-windows-x64-setup.exe.sha256)
           if [ -f Notebook-windows-x64-setup.exe.sig ]; then upload_files+=(Notebook-windows-x64-setup.exe.sig); fi
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   linux:
+    needs: quality
+    outputs:
+      appimage: ${{ steps.package.outputs.appimage }}
+      deb: ${{ steps.package.outputs.deb }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -250,10 +281,11 @@ jobs:
       - name: Resolve version
         shell: bash
         run: |
-          version="${{ inputs.version || github.ref_name }}"
+          version="$RELEASE_VERSION"
           version="${version#desktop-v}"
           version="${version#v}"
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Invalid version: $version" >&2; exit 1; fi
+          test "$version" = "$(node -p "require('./cross-platform/apps/tauri/package.json').version")"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=desktop-v$version" >> "$GITHUB_ENV"
       - name: Install dependencies
@@ -270,7 +302,10 @@ jobs:
         env:
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: pnpm exec tauri build --bundles appimage,deb --config "{\"version\":\"$VERSION\"}"
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
       - name: Package and sign checksums
+        id: package
         env:
           NOTEBOOK_UPDATE_SIGNING_KEY: ${{ secrets.NOTEBOOK_UPDATE_SIGNING_KEY }}
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
@@ -282,10 +317,13 @@ jobs:
           chmod +x Notebook-linux-x64.AppImage
           cp "$deb" Notebook-linux-x64.deb
           sha256sum Notebook-linux-x64.AppImage | awk '{print $1"  Notebook-linux-x64.AppImage"}' > Notebook-linux-x64.AppImage.sha256
+          echo "appimage=$(cut -d' ' -f1 Notebook-linux-x64.AppImage.sha256)" >> "$GITHUB_OUTPUT"
           sha256sum Notebook-linux-x64.deb | awk '{print $1"  Notebook-linux-x64.deb"}' > Notebook-linux-x64.deb.sha256
+          echo "deb=$(cut -d' ' -f1 Notebook-linux-x64.deb.sha256)" >> "$GITHUB_OUTPUT"
           cat Notebook-linux-x64.AppImage.sha256
           cat Notebook-linux-x64.deb.sha256
           if [ -n "${NOTEBOOK_UPDATE_SIGNING_KEY:-}" ]; then
+            python3 -m pip install --quiet cryptography
             python3 - Notebook-linux-x64.AppImage.sha256 Notebook-linux-x64.AppImage.sig Notebook-linux-x64.deb.sha256 Notebook-linux-x64.deb.sig <<'PY'
           import base64, os, sys
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -336,6 +374,7 @@ jobs:
           )
           if [ -f Notebook-linux-x64.AppImage.sig ]; then upload_files+=(Notebook-linux-x64.AppImage.sig); fi
           if [ -f Notebook-linux-x64.deb.sig ]; then upload_files+=(Notebook-linux-x64.deb.sig); fi
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:
@@ -344,16 +383,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
       - name: Verify checksums and publish Release atomically
         env:
+          MAC_HASH: ${{ needs.macos.outputs.mac }}
+          WINDOWS_HASH: ${{ needs.windows.outputs.windows }}
+          APPIMAGE_HASH: ${{ needs.linux.outputs.appimage }}
+          DEB_HASH: ${{ needs.linux.outputs.deb }}
           GH_TOKEN: ${{ github.token }}
           NOTEBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NOTEBOOK_UPDATE_PUBLIC_KEY || '' }}
         run: |
-          version="${{ inputs.version || github.ref_name }}"
+          version="$RELEASE_VERSION"
           version="${version#desktop-v}"
           version="${version#v}"
           tag="desktop-v$version"
-          assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          patterns=()
           required_assets=(
             Notebook-macos-arm64.zip
             Notebook-macos-arm64.zip.sha256
@@ -373,6 +420,9 @@ jobs:
             )
           fi
           for required in "${required_assets[@]}"; do
-            echo "$assets" | grep -Fxq "$required" || { echo "Missing required release asset: $required" >&2; exit 1; }
+            patterns+=(--pattern "$required")
           done
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir staged "${patterns[@]}"
+          if [ -n "$NOTEBOOK_UPDATE_PUBLIC_KEY" ]; then python3 -m pip install --quiet cryptography; fi
+          python3 cross-platform/scripts/verify_release.py staged
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

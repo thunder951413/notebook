@@ -10,6 +10,7 @@ import {
   webdavSyncIssues,
   type WebdavSyncIssues,
 } from '../sync/webdavSync'
+import { inspectDesktopLibrary } from '../sync/desktopRestore'
 import { legacyDeviceId } from '../sync/legacySshSettings'
 import { describeIssues } from '../sync/webdavIssues'
 import { lastSyncSuccess, relativeTime } from '../sync/syncErrors'
@@ -91,6 +92,7 @@ export function useSyncStatusAndRepair({
       pending: await automationRepository.db.syncOutbox.where('workspaceId').equals(WORKSPACE_ID).count(),
       conflictCopies: pagesRef.current.filter((page) => page.title.includes('（冲突副本')).length,
     }),
+    desktopInventory: (includePrivate: boolean) => inspectDesktopLibrary(automationRepository, WORKSPACE_ID, includePrivate),
     resetReadPositions: () => resetWebdavReadPositions(automationRepository),
     republishAll: () => queueFullWebdavRepublish(automationRepository, WORKSPACE_ID),
     issues: async () => ({

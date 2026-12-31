@@ -355,7 +355,7 @@ export function SyncStatusMenu({
         <button
           type="button"
           className={`sidebar-sync ${showSyncCompleted ? 'synced just-finished' : syncDot}`}
-          aria-label={`同步状态：${syncLabels[syncState]}`}
+          aria-label={`同步状态：${syncIssueSummary || syncLabels[syncState]}`}
         >
           <span className="sync-dot" aria-hidden="true" />
           <span className="sidebar-sync-text">{showSyncCompleted ? '同步完成' : syncText}</span>
