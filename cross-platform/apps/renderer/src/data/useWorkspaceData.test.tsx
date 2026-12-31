@@ -123,6 +123,45 @@ test('trash, restore and purge keep both page lists consistent without reloading
   expect(result.current.trashPages.some((page) => page.id === 'migration')).toBe(false)
 })
 
+test('a refresh between a restore commit and its local update cannot duplicate a page', async () => {
+  const { result } = await renderLoadedWorkspace()
+  await act(() => result.current.moveToTrash('vision'))
+  const restore = automationRepository.restorePage.bind(automationRepository)
+  vi.spyOn(automationRepository, 'restorePage').mockImplementationOnce(async (...args) => {
+    await restore(...args)
+    await result.current.reloadWorkspace()
+  })
+  await act(() => result.current.restorePage('vision'))
+  expect(result.current.pages.filter((page) => page.id === 'vision')).toHaveLength(1)
+  expect(result.current.trashPages.some((page) => page.id === 'vision')).toBe(false)
+})
+
+test('a refresh can observe a new or trashed page before the local update', async () => {
+  const { result } = await renderLoadedWorkspace()
+  const save = automationRepository.savePage.bind(automationRepository)
+  vi.spyOn(automationRepository, 'savePage').mockImplementationOnce(async (...args) => {
+    await save(...args)
+    await result.current.reloadWorkspace()
+  })
+  let id = ''
+  await act(async () => { id = await result.current.createPage('product') })
+  const created = result.current.pages.filter((page) => page.id === id)
+
+  const trash = automationRepository.movePageToTrash.bind(automationRepository)
+  vi.spyOn(automationRepository, 'movePageToTrash').mockImplementationOnce(async (...args) => {
+    await trash(...args)
+    await result.current.reloadWorkspace()
+  })
+  await act(() => result.current.moveToTrash(id))
+  try {
+    expect(created).toHaveLength(1)
+    expect(result.current.trashPages.filter((page) => page.id === id)).toHaveLength(1)
+    expect(result.current.pages.some((page) => page.id === id)).toBe(false)
+  } finally {
+    await act(() => result.current.purgePage(id))
+  }
+})
+
 test('renaming a top-level page also renames its transparent section locally', async () => {
   const { result } = await renderLoadedWorkspace()
   const root = result.current.pages.find((page) => page.notebookRoot)

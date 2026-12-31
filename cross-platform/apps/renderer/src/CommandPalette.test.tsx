@@ -33,6 +33,25 @@ test('merges full-text page matches into Cmd+P results', async () => {
   expect(run).toHaveBeenCalledOnce()
 })
 
+test('indexes a repeated page ID once and runs the latest action', () => {
+  const first = vi.fn()
+  const latest = vi.fn()
+  render(
+    <FluentProvider theme={webLightTheme}>
+      <CommandPalette open items={[
+        { id: 'page:vision', group: 'page', title: '旧标题', run: first },
+        { id: 'page:vision', group: 'page', title: '更新的标题', run: latest },
+      ]} onClose={() => undefined} />
+    </FluentProvider>,
+  )
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  expect(screen.queryByText('旧标题')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '更新的标题' } })
+  fireEvent.click(screen.getByRole('button', { name: /更新的标题/ }))
+  expect(latest).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
+})
+
 test('does not start a full-body search for the first character', async () => {
   const searchPageIds = vi.fn().mockResolvedValue([])
   render(

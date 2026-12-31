@@ -458,7 +458,8 @@ export function useWorkspaceData() {
     // React state directly avoids a full-library reload and ensures a new page
     // opens as an editor immediately rather than showing a loading placeholder.
     await repository.savePage(page, document)
-    setPageRecords((current) => [page, ...current])
+    // A concurrent reload may already have read this newly saved page.
+    setPageRecords((current) => current.some((item) => item.id === page.id) ? current : [page, ...current])
     putLoadedDocument(page.id, tiptapJson)
     recordDiagnosticEvent({ level: 'info', category: 'page', action: 'create', status: 'success', message: kind })
     return page.id

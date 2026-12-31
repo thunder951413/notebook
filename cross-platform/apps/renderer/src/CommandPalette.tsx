@@ -47,16 +47,18 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
   const [recentCommandIds, setRecentCommandIds] = useState<string[]>(readStringList(RECENT_COMMANDS_KEY))
   const inputRef = useRef<HTMLInputElement>(null)
 
+  // Use the same unique items for indexing, display and command dispatch.
+  // MiniSearch throws if a refresh supplies the same page twice.
+  const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items])
   const index = useMemo(() => {
     const next = new MiniSearch({ fields: ['title', 'subtitle', 'keywords'], storeFields: ['id'], searchOptions: { fuzzy: 0.25, prefix: true, boost: { title: 4, keywords: 2 } } })
-    next.addAll(items.map((item) => ({ id: item.id, title: item.title, subtitle: item.subtitle ?? '', keywords: item.keywords ?? '' })))
+    next.addAll(Array.from(byId.values(), (item) => ({ id: item.id, title: item.title, subtitle: item.subtitle ?? '', keywords: item.keywords ?? '' })))
     return next
-  }, [items])
+  }, [byId])
 
   const visibleItems = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
     if (normalized) {
-      const byId = new Map(items.map((item) => [item.id, item]))
       const localMatches = index.search(normalized)
         .map((result) => byId.get(String(result.id)))
         .filter((item): item is PaletteItem => Boolean(item))
@@ -66,7 +68,7 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
     }
     const pinned = new Map(pinnedIds.map((id, position) => [id, position]))
     const recentCommands = new Map(recentCommandIds.map((id, position) => [id, position]))
-    return [...items].sort((left, right) => {
+    return [...byId.values()].sort((left, right) => {
       if (left.group !== right.group) return groupOrder(left.group) - groupOrder(right.group)
       if (left.group === 'command') {
         const leftPinned = pinned.get(left.id)
@@ -79,7 +81,7 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
       if (left.group === 'page' && left.recent !== right.recent) return left.recent ? -1 : 1
       return 0
     })
-  }, [contentPageIds, index, items, pinnedIds, query, recentCommandIds])
+  }, [byId, contentPageIds, index, pinnedIds, query, recentCommandIds])
 
   const grouped = useMemo(() => (['command', 'page', 'setting'] as PaletteGroup[]).map((group) => ({
     group,

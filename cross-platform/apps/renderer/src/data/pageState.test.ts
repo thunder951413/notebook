@@ -35,6 +35,16 @@ describe('page state mirrors', () => {
     expect(next[1]?.title).toBe('改了')
   })
 
+  it('merges a batch already seen by a refresh without changing existing order', () => {
+    const current = [page('a'), page('b'), page('c')]
+    const updated = page('b', { title: '已恢复' })
+    const added = page('d', { title: '已恢复的子页' })
+    const merged = withRecords(current, [updated, page('d'), added])
+    expect(merged).toEqual([current[0], updated, current[2], added])
+    expect(merged[0]).toBe(current[0])
+    expect(withRecords(merged, [updated, added])).toEqual(merged)
+  })
+
   it('removes and appends without touching the rest', () => {
     const records = [page('a'), page('b'), page('c')]
     const ids = new Set(['a', 'c'])
