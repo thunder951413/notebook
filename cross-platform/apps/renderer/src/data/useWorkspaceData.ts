@@ -34,6 +34,7 @@ export function useWorkspaceData() {
   const [pageTags, setPageTags] = useState<Record<string, string[]>>(tagMap)
   const [documents, setDocuments] = useState<Record<string, Record<string, unknown>>>({})
   const [referenceIndexRevision, setReferenceIndexRevision] = useState(0)
+  const [initialLoad, setInitialLoad] = useState<'loading' | 'ready' | 'failed'>('loading')
   const documentsRef = useRef(documents)
   const loadedDocumentIds = useRef(new Set<string>())
   const inFlightLoads = useRef(new Map<string, Promise<Record<string, unknown>>>())
@@ -145,19 +146,9 @@ export function useWorkspaceData() {
     await adoptOrphanPhoneSections().catch((error: unknown) => recordDiagnosticEvent({ level: 'error', category: 'sync', action: 'adopt-phone-sections', status: 'failed', ...rendererErrorDetails(error) }))
     pruneLoadedDocumentSet()
     const documentIds = [...loadedDocumentIds.current]
-    const loadEveryPage = async () => {
-      const items: Page[] = []
-      let cursor: string | undefined
-      do {
-        const batch = await repository.listPages({ workspaceId: WORKSPACE_ID, includeDeleted: true, limit: 500, cursor })
-        items.push(...batch.items)
-        cursor = batch.nextCursor
-      } while (cursor)
-      return items
-    }
     const [loadedNotebooks, rawPages, loadedDocuments] = await Promise.all([
       repository.listNotebooks(WORKSPACE_ID),
-      loadEveryPage(),
+      repository.listAllPages({ workspaceId: WORKSPACE_ID, includeDeleted: true }),
       Promise.all(documentIds.map(async (pageId) => {
         const document = await repository.getPageDocument(pageId)
         if (!document) return { document, assets: [] as Asset[] }
@@ -225,6 +216,7 @@ export function useWorkspaceData() {
     setPageRecords(livePages)
     setTrashRecords(loadedPages.filter((page) => page.deletedAt))
     setPageTags(nextPageTags)
+    setInitialLoad('ready')
     if (documentIds.length) {
       setDocuments((current) => {
         const next: Record<string, Record<string, unknown>> = {}
@@ -266,7 +258,11 @@ export function useWorkspaceData() {
         await rebuildReferenceIndex()
         globalThis.localStorage?.setItem(REFERENCE_INDEX_VERSION_KEY, '2')
       }
-    })()
+    })().catch((error: unknown) => {
+      if (cancelled) return
+      setInitialLoad((current) => current === 'loading' ? 'failed' : current)
+      recordDiagnosticEvent({ level: 'error', category: 'workspace', action: 'startup', status: 'failed', ...rendererErrorDetails(error) })
+    })
     return () => { cancelled = true }
   }, [reload])
 
@@ -286,7 +282,10 @@ export function useWorkspaceData() {
     })),
   })), [notebookRecords, sectionRecords, pageRecords])
 
-  const pages = useMemo(() => pageRecords.map((page) => ({ ...toPageSummary(page), tags: pageTags[page.id] ?? toPageSummary(page).tags, locked: page.locked || privateSectionIds.has(page.sectionId ?? '') })), [pageRecords, pageTags, privateSectionIds])
+  const pages = useMemo(() => pageRecords.map((page) => {
+    const summary = toPageSummary(page)
+    return { ...summary, tags: pageTags[page.id] ?? summary.tags, locked: page.locked || privateSectionIds.has(page.sectionId ?? '') }
+  }), [pageRecords, pageTags, privateSectionIds])
   const trashPages = useMemo(() => trashRecords.map((page) => ({ ...toPageSummary(page), locked: page.locked || privateSectionIds.has(page.sectionId ?? '') })), [privateSectionIds, trashRecords])
 
   const loadDocument = useCallback(async (pageId: string) => {
@@ -709,11 +708,16 @@ export function useWorkspaceData() {
     const visible = includeLocked ? results : results.filter((page) => !page.locked && !privateSectionIds.has(page.sectionId ?? ''))
     return limit == null ? visible : visible.slice(0, limit)
   }, [privateSectionIds])
-  /** Full-text hits with excerpts; private notes only when unlocked. */
-  const searchWorkspaceHits = useCallback(async (query: string, includeLocked = false) => {
-    const hits = await repository.searchWorkspaceHits(WORKSPACE_ID, query, 60)
-    return (includeLocked ? hits : hits.filter(({ page }) => !page.locked && !privateSectionIds.has(page.sectionId ?? ''))).slice(0, 40)
-  }, [privateSectionIds])
+  // The panel accepts input immediately. Do not query with an empty privacy
+  // scope while the first workspace snapshot is still loading.
+  const searchWorkspaceHits = useMemo(() => {
+    if (initialLoad === 'loading') return undefined
+    return async (query: string, includeLocked = false, signal?: AbortSignal) => {
+      if (initialLoad === 'failed') throw new Error('工作区尚未加载')
+      const hits = await repository.searchWorkspaceHits(WORKSPACE_ID, query, 40, signal, includeLocked ? undefined : privateSectionIds)
+      return includeLocked ? hits : hits.filter(({ page }) => !page.locked && !privateSectionIds.has(page.sectionId ?? ''))
+    }
+  }, [initialLoad, privateSectionIds])
   const searchWorkspaceCandidates = useCallback(async (query: string, limit = 50) => {
     const results = await repository.searchWorkspaceCandidates(WORKSPACE_ID, query, limit)
     return results.filter((page) => !page.locked && !privateSectionIds.has(page.sectionId ?? '')).slice(0, limit)

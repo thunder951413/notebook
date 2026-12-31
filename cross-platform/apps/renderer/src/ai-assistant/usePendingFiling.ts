@@ -124,8 +124,13 @@ export function usePendingFiling({ pages, notebooks, tags, activePageId, ops }: 
     const live = new Set(inPending.map((page) => page.id))
     if ([...filed].some((id) => !live.has(id))) setFiled((current) => new Set([...current].filter((id) => live.has(id))))
   }, [filed, inPending])
-  const locations = useMemo(() => filingLocations(pages, notebooks), [notebooks, pages])
-  const locationLabel = useCallback((key: string) => locations.find((location) => location.key === key)?.label, [locations])
+  // The sidebar needs the pending count on every launch. Build the paths
+  // only when a picker, a suggestion or an actual filing needs them.
+  const getLocations = useMemo(() => {
+    let cached: InboxLocation[] | undefined
+    return () => cached ??= filingLocations(pages, notebooks)
+  }, [notebooks, pages])
+  const locationLabel = useCallback((key: string) => getLocations().find((location) => location.key === key)?.label, [getLocations])
 
   const updateRecords = useCallback((change: (current: Record<string, PendingRecord>) => Record<string, PendingRecord>) => {
     setRecords((current) => {
@@ -188,7 +193,7 @@ export function usePendingFiling({ pages, notebooks, tags, activePageId, ops }: 
       await run.movePageToNotebookTop(pageId, notebookId)
       return `${target.emoji} ${target.name}`
     }
-    const location = locations.find((item) => item.key === target.locationKey)
+    const location = getLocations().find((item) => item.key === target.locationKey)
     if (!location) throw new Error('建议的位置已经不存在了，请重新选择')
     if (target.newFolder) {
       const folder = target.newFolder.trim()
@@ -340,7 +345,7 @@ export function usePendingFiling({ pages, notebooks, tags, activePageId, ops }: 
         notes.push({ id: page.id, title: page.title, markdown: (await latestOps.current.loadMarkdown(page.id)) ?? page.preview })
       }
       if (controller.signal.aborted) return
-      const shown = locationsForModel(locations, pages)
+      const shown = locationsForModel(getLocations(), pages)
       const answer = await completeAI(filingMessages(notes, shown, tags), controller.signal)
       const parsed = parseFilingSuggestions(answer, notes, shown)
       updateRecords((current) => {
@@ -358,7 +363,7 @@ export function usePendingFiling({ pages, notebooks, tags, activePageId, ops }: 
       if (running.current === controller) running.current = undefined
       setJudging(new Set())
     }
-  }, [locations, pages, tags, updateRecords])
+  }, [getLocations, pages, tags, updateRecords])
 
   // Pick settled notes that need a (new) judgement, a few at a time.
   useEffect(() => {
@@ -436,7 +441,7 @@ export function usePendingFiling({ pages, notebooks, tags, activePageId, ops }: 
     records,
     judging,
     filing,
-    locations,
+    get locations() { return getLocations() },
     locationLabel,
     configured,
     settings,

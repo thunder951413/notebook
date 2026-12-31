@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Search20Regular } from '@fluentui/react-icons'
 import type { SearchHit } from '@notebook/storage-renderer'
 import { highlightText } from '../shell/NoteList'
@@ -41,40 +41,41 @@ export function takePendingFind(pageId: string) {
  */
 export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen, onClose }: {
   initialQuery?: string
-  search: (query: string) => Promise<SearchHit[]>
+  search: ((query: string, signal?: AbortSignal) => Promise<SearchHit[]>) | undefined
   notebookName: (sectionId: string) => string
   onOpen: (hit: SearchHit) => void
   onClose: () => void
 }) {
   const [query, setQuery] = useState(initialQuery)
-  const [hits, setHits] = useState<SearchHit[]>([])
-  const [searching, setSearching] = useState(false)
+  const [composing, setComposing] = useState(false)
+  const [result, setResult] = useState<{ text: string; search: typeof search; hits: SearchHit[]; failed?: boolean }>()
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const text = composing ? '' : query.trim()
+  // Ignore the previous selection while a new query or privacy scope is pending.
+  const current = result?.text === text && result.search === search ? result : undefined
+  const hits = current?.hits ?? []
+  const searching = Boolean(text && !current)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     inputRef.current?.focus()
     inputRef.current?.select()
   }, [])
 
   useEffect(() => {
-    const text = query.trim()
-    if (!text) {
-      setHits([])
-      setSearching(false)
-      return
-    }
-    let cancelled = false
-    setSearching(true)
+    setResult(undefined)
+    setActive(0)
+    if (!text || !search) return
+    const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      void search(text).then((results) => {
-        if (cancelled) return
-        setHits(results)
-        setActive(0)
-      }).catch(() => { if (!cancelled) setHits([]) }).finally(() => { if (!cancelled) setSearching(false) })
+      void search(text, controller.signal).then((results) => {
+        if (!controller.signal.aborted) setResult({ text, search, hits: results })
+      }).catch(() => {
+        if (!controller.signal.aborted) setResult({ text, search, hits: [], failed: true })
+      })
     }, 140)
-    return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [query, search])
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [text, search])
 
   const choose = (hit: SearchHit | undefined) => { if (hit) onOpen(hit) }
 
@@ -92,7 +93,10 @@ export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen
           aria-controls="full-text-search-results"
           aria-activedescendant={hits[active] ? `full-text-hit-${hits[active]!.page.id}` : undefined}
           onChange={(event) => setQuery(event.target.value)}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={(event) => { setQuery(event.currentTarget.value); setComposing(false) }}
           onKeyDown={(event) => {
+            if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape') { event.preventDefault(); onClose() }
             else if (event.key === 'ArrowDown' && hits.length) { event.preventDefault(); setActive((value) => (value + 1) % hits.length) }
             else if (event.key === 'ArrowUp' && hits.length) { event.preventDefault(); setActive((value) => (value - 1 + hits.length) % hits.length) }
@@ -103,7 +107,8 @@ export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen
       </div>
       <div id="full-text-search-results" className="full-text-search-results" role="listbox" aria-label="搜索结果">
         {!query.trim() && <p className="full-text-search-empty">输入关键词，同时搜索标题和正文。多个词用空格分开，"引号" 内为完整短语。</p>}
-        {query.trim() && !searching && !hits.length && <p className="full-text-search-empty">没有找到包含“{query.trim()}”的笔记。</p>}
+        {current?.failed && <p className="full-text-search-empty" role="alert">暂时无法搜索，请稍后重试。</p>}
+        {current && !current.failed && !hits.length && <p className="full-text-search-empty">没有找到包含“{text}”的笔记。</p>}
         {hits.map((hit, index) => <button
           type="button"
           role="option"

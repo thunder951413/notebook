@@ -173,9 +173,8 @@ export class DexieNotebookRepository extends TransferRepository implements Noteb
   }
 
   /**
-   * Returns a high-recall candidate set using only the cached inverted index.
-   * Unlike the user-facing search ranking above, this deliberately avoids the
-   * O(page count) exact-substring pass. Callers must verify the small result
+   * Returns candidates from a query-specific inverted index over cached text.
+   * Unlike the user-facing search this skips literal ranking. Callers verify the result
    * set before presenting an exact semantic such as an unlinked mention.
    */
   async searchWorkspaceCandidates(workspaceId: UUID, query: string, limit = 200): Promise<Page[]> {
@@ -183,7 +182,7 @@ export class DexieNotebookRepository extends TransferRepository implements Noteb
   }
 
   /** Full-text hits with excerpts for the search panel (title, preview and body). */
-  async searchWorkspaceHits(workspaceId: UUID, query: string, limit = 30, signal?: AbortSignal) {
-    return this.searchIndex.hits(this.db, workspaceId, query, limit, signal)
+  async searchWorkspaceHits(workspaceId: UUID, query: string, limit = 30, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
+    return this.searchIndex.hits(this.db, workspaceId, query, limit, signal, lockedSections)
   }
 }

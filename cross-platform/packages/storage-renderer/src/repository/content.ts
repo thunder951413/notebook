@@ -35,7 +35,8 @@ export class ContentRepository extends RepositoryCore {
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
   }
 
-  async listPages(query: PageListQuery): Promise<PageListResult> {
+  /** Read and sort metadata once when hydrating the whole workspace. */
+  async listAllPages(query: Omit<PageListQuery, 'cursor' | 'limit'>): Promise<Page[]> {
     let items = query.sectionId
       ? await this.db.pages.where('sectionId').equals(query.sectionId).toArray()
       : await this.db.pages.where('workspaceId').equals(query.workspaceId).toArray()
@@ -46,7 +47,11 @@ export class ContentRepository extends RepositoryCore {
     if (query.kind) items = items.filter((item) => item.kind === query.kind)
     const search = normalizeSearch(query.search ?? '')
     if (search) items = items.filter((item) => `${item.title}\n${item.preview}`.toLocaleLowerCase().includes(search))
-    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+    return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+  }
+
+  async listPages(query: PageListQuery): Promise<PageListResult> {
+    const items = await this.listAllPages(query)
     const offset = query.cursor ? Number.parseInt(query.cursor, 10) : 0
     const safeOffset = Number.isFinite(offset) && offset >= 0 ? offset : 0
     const limit = Math.max(1, Math.min(query.limit ?? 100, 500))

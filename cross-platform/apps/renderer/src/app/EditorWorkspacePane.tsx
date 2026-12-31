@@ -547,7 +547,7 @@ export function EditorWorkspacePane({
               ) : showChildOverview ? (
                 <div className="paper-overview-scroll" onScroll={(event) => setPaperScrolled(event.currentTarget.scrollTop > 8)}>
                   {paperHeader}
-                  <EmptyParentPage embeddedHeader title={currentPage.title} icon={currentPage.icon} pages={currentPageChildren} childCounts={directChildCounts} onOpen={openRecentPage} onCompose={() => setComposingPageId(currentPage.id)} />
+                  <EmptyParentPage key={currentPage.id} embeddedHeader title={currentPage.title} icon={currentPage.icon} pages={currentPageChildren} childCounts={directChildCounts} onOpen={openRecentPage} onCompose={() => setComposingPageId(currentPage.id)} />
                 </div>
               ) : isLargeDocument(currentDocument) ? (
                 <LargeDocumentReader

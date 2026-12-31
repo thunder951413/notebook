@@ -682,6 +682,23 @@ test('keeps page listing inside the requested workspace', async () => {
   expect((await repository.listPages({ workspaceId: 'workspace-a', sectionId: 'section-a' })).items.map((item) => item.id)).toEqual(['page-workspace-a'])
 })
 
+test('startup reads a complete sorted workspace without truncating it at the pagination limit', async () => {
+  const repository = makeRepository()
+  const pages = Array.from({ length: 1050 }, (_, i) => page('batch-' + i, 'Item ' + i))
+  await repository.db.pages.bulkPut([
+    ...pages,
+    { ...page('archived', 'Archived'), deletedAt: '2026-02-01', updatedAt: '2026-02-01' },
+    { ...page('other', 'Other'), workspaceId: 'workspace-b' },
+  ])
+  const query = { workspaceId: 'workspace-a', includeDeleted: true }
+  const all = await repository.listAllPages(query)
+  expect(all).toHaveLength(1051)
+  expect(all[0]?.id).toBe('archived')
+  expect(all.some((item) => item.id === 'other')).toBe(false)
+  expect(await repository.listPages({ ...query, limit: 1000 })).toEqual({ items: all.slice(0, 500), nextCursor: '500' })
+  expect((await repository.listAllPages({ ...query, includeDeleted: false })).length).toBe(pages.length)
+})
+
 test('searches, soft deletes, restores and purges without leaking children', async () => {
   const repository = makeRepository()
   await repository.savePage(page('page-a', 'Product Notes'))

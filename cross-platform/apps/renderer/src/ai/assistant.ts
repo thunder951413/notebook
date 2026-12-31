@@ -65,8 +65,12 @@ export function resolveScope(scope: AssistantScope, pages: PageSummary[], notebo
 /** "工作相关 / 模块手册 / 板子型号" for a page. */
 export function pagePath(page: PageSummary, pages: PageSummary[], notebooks: NotebookSummary[]): string {
   const byId = new Map(pages.map((item) => [item.id, item]))
-  const parts: string[] = []
   const notebook = notebooks.find((item) => item.sections.some((section) => section.id === page.sectionId))
+  return pagePathFromIndex(page, byId, notebook)
+}
+
+export function pagePathFromIndex(page: PageSummary, byId: ReadonlyMap<string, PageSummary>, notebook?: NotebookSummary): string {
+  const parts: string[] = []
   let cursor = page.parentPageId ? byId.get(page.parentPageId) : undefined
   for (let guard = 0; cursor && guard < 32; guard += 1) {
     // A top-level page named like its notebook would only repeat the name.

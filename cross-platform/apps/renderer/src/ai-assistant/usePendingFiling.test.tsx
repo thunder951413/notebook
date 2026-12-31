@@ -45,6 +45,21 @@ beforeEach(() => {
   completeAI.mockReset()
 })
 
+test('startup counts do not build all filing paths and the picker reuses them until the workspace changes', () => {
+  const title = vi.fn(() => '项目 Alpha')
+  const initialPages = [{ ...page('alpha', 's-work', ''), get title() { return title() } }]
+  const ops = makeOps()
+  const { result, rerender } = renderHook((items: PageSummary[]) => usePendingFiling({ pages: items, notebooks, tags: [], ops }), { initialProps: initialPages })
+  expect(result.current.pendingPages).toHaveLength(0)
+  expect(title).not.toHaveBeenCalled()
+  expect(result.current.locationLabel('page:alpha')).toBe('工作 / 项目 Alpha')
+  expect(title).toHaveBeenCalledTimes(1)
+  expect(result.current.locations).toHaveLength(2)
+  expect(title).toHaveBeenCalledTimes(1)
+  rerender([page('alpha', 's-work', '改名后')])
+  expect(result.current.locationLabel('page:alpha')).toBe('工作 / 改名后')
+})
+
 test('moves sure notes created here, keeps suggestions for the rest', async () => {
   rememberLocalPending('sure')
   rememberLocalPending('unsure')

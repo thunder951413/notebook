@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import type { PageSummary } from '../model'
 import { notePreview } from '../shell/NoteList'
@@ -27,4 +27,40 @@ test('a list row shows the body, or how many sub-notes a body-less note holds', 
   expect(notePreview('  开头一行 ', 3)).toBe('开头一行')
   expect(notePreview('', 3)).toBe('3 个子笔记')
   expect(notePreview('  ', 0)).toBe('没有更多内容')
+})
+
+test('a large directory renders progressively, with a button when observation is unavailable', () => {
+  const pages = Array.from({ length: 80 }, (_, i) => page(String(i), `子笔记 ${i}`))
+  const onOpen = vi.fn()
+  render(<EmptyParentPage title="目录" pages={pages} childCounts={new Map()} onOpen={onOpen} onCompose={vi.fn()} />)
+  expect(screen.getByText(/80 个子笔记/)).toBeInTheDocument()
+  expect(screen.getAllByRole('listitem').length).toBeLessThan(pages.length)
+  expect(screen.queryByText('子笔记 79')).toBeNull()
+  fireEvent.click(screen.getByText('显示更多子笔记'))
+  fireEvent.click(screen.getByText('子笔记 79'))
+  expect(onOpen).toHaveBeenCalledWith('79')
+  expect(screen.queryByText('显示更多子笔记')).toBeNull()
+})
+
+test('scrolling near the last child loads the next batch and releases the observer', () => {
+  const pages = Array.from({ length: 80 }, (_, i) => page(String(i), `子笔记 ${i}`))
+  let notify!: (entries: Partial<IntersectionObserverEntry>[]) => void
+  const disconnect = vi.fn()
+  const observe = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof notify) { notify = callback }
+    disconnect = disconnect
+    observe = observe
+  })
+  try {
+    render(<EmptyParentPage title="目录" pages={pages} childCounts={new Map()} onOpen={vi.fn()} onCompose={vi.fn()} />)
+    expect(observe).toHaveBeenCalledWith(screen.getByText('显示更多子笔记'))
+    act(() => notify([{ isIntersecting: false }]))
+    expect(screen.queryByText('子笔记 79')).toBeNull()
+    act(() => notify([{ isIntersecting: true }]))
+    expect(screen.getByText('子笔记 79')).toBeInTheDocument()
+    expect(disconnect).toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

@@ -13,7 +13,7 @@ async function openSearchDatabase(dbName: string): Promise<SearchDatabase & { cl
   }
 }
 
-type Query = { id: number; workspaceId: string; query: string; limit?: number }
+type Query = { id: number; workspaceId: string; query: string; limit?: number; lockedSections?: ReadonlySet<string> }
 export type SearchWorkerRequest =
   | { type: 'init'; dbName: string }
   | { type: 'close' }
@@ -23,7 +23,7 @@ export type SearchWorkerRequest =
   | { type: 'invalidate'; workspaceId: string }
   | { type: 'refresh'; workspaceId: string; pageIds: string[] }
   | ({ type: 'search' | 'candidates' | 'hits' } & Query)
-export type SearchWorkerResponse = { id: number; result?: unknown; error?: string }
+export type SearchWorkerResponse = { id: number; result?: unknown; error?: string } | { type: 'init-failed' }
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; retry: () => Promise<unknown> }
 
@@ -46,6 +46,10 @@ export class WorkerSearchIndex implements SearchIndex {
     try {
       this.worker = createWorker()
       this.worker.addEventListener('message', (event: MessageEvent<SearchWorkerResponse>) => {
+        if ('type' in event.data) {
+          this.useFallback()
+          return
+        }
         const request = this.pending.get(event.data.id)
         if (!request) return
         this.pending.delete(event.data.id)
@@ -76,7 +80,7 @@ export class WorkerSearchIndex implements SearchIndex {
     this.worker?.postMessage(message)
   }
 
-  private request<T>(type: 'search' | 'candidates' | 'hits', workspaceId: string, query: string, limit: number | undefined, retry: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private request<T>(type: 'search' | 'candidates' | 'hits', workspaceId: string, query: string, limit: number | undefined, retry: () => Promise<T>, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<T> {
     if (!this.worker) return retry()
     if (signal?.aborted) {
       return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
@@ -93,7 +97,7 @@ export class WorkerSearchIndex implements SearchIndex {
       signal?.addEventListener('abort', onAbort, { once: true })
       const done = <V>(settle: (value: V) => void) => (value: V) => { signal?.removeEventListener('abort', onAbort); settle(value) }
       this.pending.set(id, { resolve: done(resolve as (value: unknown) => void), reject: done(reject), retry })
-      this.post({ type, id, workspaceId, query, limit })
+      this.post({ type, id, workspaceId, query, limit, lockedSections })
     })
   }
 
@@ -140,8 +144,8 @@ export class WorkerSearchIndex implements SearchIndex {
     return this.request<Page[]>('candidates', workspaceId, query, limit, () => this.local().candidates(db, workspaceId, query, limit))
   }
 
-  hits(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
-    return this.request<SearchHit[]>('hits', workspaceId, query, limit, () => this.local().hits(db, workspaceId, query, limit, signal), signal)
+  hits(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
+    return this.request<SearchHit[]>('hits', workspaceId, query, limit, () => this.local().hits(db, workspaceId, query, limit, signal, lockedSections), signal, lockedSections)
   }
 }
 
@@ -208,7 +212,7 @@ export function createSearchWorkerHandler(reply: (message: SearchWorkerResponse)
             ? await cache.search(db, message.workspaceId, message.query, message.limit, controller.signal)
             : message.type === 'candidates'
               ? await cache.candidates(db, message.workspaceId, message.query, message.limit)
-              : await cache.hits(db, message.workspaceId, message.query, message.limit, controller.signal)
+              : await cache.hits(db, message.workspaceId, message.query, message.limit, controller.signal, message.lockedSections)
           if (!closed) reply({ id: message.id, result })
         } catch (error: unknown) {
           if (!closed) reply({ id: message.id, error: error instanceof Error ? error.message : String(error) })
@@ -222,7 +226,16 @@ export function createSearchWorkerHandler(reply: (message: SearchWorkerResponse)
       if (message.type === 'init') {
         closed = false
         db?.close()
-        db = await openSearchDatabase(message.dbName)
+        db = undefined
+        try {
+          const connection = await openSearchDatabase(message.dbName)
+          if (closed) connection.close()
+          else db = connection
+        } catch {
+          // The worker can race the window creating or upgrading IndexedDB
+          // at startup. Retry queued searches on the window's connection.
+          if (!closed) reply({ type: 'init-failed' })
+        }
         return
       }
       if (closed) return

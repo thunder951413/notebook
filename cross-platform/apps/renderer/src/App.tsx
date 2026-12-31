@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Button } from '@fluentui/react-components'
 import { FullScreenMinimize20Regular } from '@fluentui/react-icons'
 import type { PageSummary } from './model'
@@ -113,7 +113,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   }, [])
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [fullTextQuery, setFullTextQuery] = useState<string>()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const open = (event: Event) => setFullTextQuery(String((event as CustomEvent<string>).detail ?? ''))
     window.addEventListener(OPEN_FULL_TEXT_SEARCH_EVENT, open)
     return () => window.removeEventListener(OPEN_FULL_TEXT_SEARCH_EVENT, open)
@@ -126,7 +126,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   const [encryptedExportOpen, setEncryptedExportOpen] = useState(false)
   const [encryptedImportRequest, setEncryptedImportRequest] = useState<{ file: ImportFile; rest: ImportFile[] }>()
   const [privacyUnlocked, setPrivacyUnlocked] = useState(false)
-  const searchHits = useCallback((text: string) => searchWorkspaceHits(text, privacyUnlocked), [privacyUnlocked, searchWorkspaceHits])
+  const searchHits = useMemo(() => searchWorkspaceHits && ((text: string, signal?: AbortSignal) => searchWorkspaceHits(text, privacyUnlocked, signal)), [privacyUnlocked, searchWorkspaceHits])
   const [privacyConfigured, setPrivacyConfigured] = useState(() => hasPrivacyLock())
   const [privacyPrompt, setPrivacyPrompt] = useState<{ mode: 'setup' | 'unlock'; notebookId?: string }>()
   const [referencePickerOpen, setReferencePickerOpen] = useState(false)

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { shellShortcutAction } from '../shell/keys'
 
 export interface ShellShortcutHandlers {
@@ -16,7 +16,9 @@ export function useShellShortcuts(handlers: ShellShortcutHandlers) {
   // The latest handlers are read at key time; the listener is installed once.
   const latest = useRef(handlers)
   latest.current = handlers
-  useEffect(() => {
+  // Accept the shortcut as soon as the shell is mounted, before startup
+  // effects begin loading the workspace.
+  useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const inEditor = event.target instanceof Element && Boolean(event.target.closest('.document-editor-content'))
       const action = shellShortcutAction(event, inEditor)

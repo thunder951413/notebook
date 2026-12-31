@@ -15,13 +15,12 @@ import type { NotebookSummary, PageSummary } from '../model'
 import type { PaletteItem } from '../CommandPalette'
 import type { ImportFile } from '../data/transfer'
 import type { TextImportSkip } from '../data/textImport'
-import type { SearchHit } from '@notebook/storage-renderer'
 
 export interface AppDialogsProps {
   settingsOpen: boolean
   settingsProps: ComponentProps<typeof SettingsCenter>
   fullTextQuery: string | undefined
-  searchHits: (query: string, signal?: AbortSignal) => Promise<SearchHit[]>
+  searchHits: ComponentProps<typeof FullTextSearch>['search']
   notebookNameForSection: (sectionId: string) => string
   onCloseFullText: () => void
   onOpenPage: (pageId: string) => void

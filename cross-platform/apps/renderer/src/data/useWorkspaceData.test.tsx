@@ -72,6 +72,20 @@ async function renderLoadedWorkspace() {
   return rendered
 }
 
+test('full-text search waits for the initial workspace and can recover after an unsuccessful first read', async () => {
+  const requested = vi.spyOn(automationRepository, 'searchWorkspaceHits').mockResolvedValue([])
+  vi.spyOn(automationRepository, 'listAllPages').mockRejectedValueOnce(new Error('startup read failed'))
+  const { result } = renderHook(() => useWorkspaceData())
+  expect(result.current.searchWorkspaceHits).toBeUndefined()
+  await waitFor(() => expect(result.current.searchWorkspaceHits).toBeDefined())
+  await expect(result.current.searchWorkspaceHits!('报告')).rejects.toThrow('工作区尚未加载')
+  expect(requested).not.toHaveBeenCalled()
+  await act(() => result.current.reloadWorkspace())
+  const controller = new AbortController()
+  await result.current.searchWorkspaceHits!('报告', false, controller.signal)
+  expect(requested).toHaveBeenCalledWith(expect.any(String), '报告', 40, controller.signal, expect.any(Set))
+})
+
 test('updatePage mirrors the patched page locally without a full library reload', async () => {
   const { result } = await renderLoadedWorkspace()
   const listTagsSpy = vi.spyOn(automationRepository, 'listTags')

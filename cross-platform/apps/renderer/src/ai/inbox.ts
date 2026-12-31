@@ -7,7 +7,7 @@
 import type { NotebookSummary, PageSummary } from '../model'
 import { flattenPageTree } from '../pageTree'
 import { decodeImportedText, importedTitle, plainTextToMarkdown, stripRepeatedTitle, textImportKind, TEXT_IMPORT_MAX_BYTES } from '../data/textImport'
-import { pagePath } from './assistant'
+import { pagePathFromIndex } from './assistant'
 import type { ChatMessage } from './organize'
 import { isMacPlatform } from '../shell/keys'
 
@@ -94,6 +94,7 @@ export function entryBody(entry: InboxEntry, assetId?: string): string {
 /** Every place a note can go: a notebook's top level and every note (to go below it). */
 export function inboxLocations(pages: PageSummary[], notebooks: NotebookSummary[]): InboxLocation[] {
   const usable = pages.filter((page) => page.kind !== 'task' && !page.locked)
+  const byId = new Map(pages.map((page) => [page.id, page]))
   return notebooks.filter((notebook) => !notebook.locked).flatMap((notebook) => {
     const sectionIds = new Set(notebook.sections.map((section) => section.id))
     const notebookPages = usable.filter((page) => sectionIds.has(page.sectionId))
@@ -103,7 +104,7 @@ export function inboxLocations(pages: PageSummary[], notebooks: NotebookSummary[
       key: `page:${page.id}`,
       sectionId: page.sectionId,
       parentPageId: page.id,
-      label: `${pagePath(page, pages, notebooks)} / ${page.title || '无标题'}`,
+      label: `${pagePathFromIndex(page, byId, notebook)} / ${page.title || '无标题'}`,
     }))]
   })
 }

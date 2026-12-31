@@ -10,8 +10,8 @@ export interface SearchDatabase {
 }
 
 export const SEARCH_INDEX_CHUNK_SIZE = 24
-/** Text indexed between two yields while building, so a few book-sized notes do not block input together. */
-const SEARCH_INDEX_CHUNK_CHARACTERS = 200_000
+/** Bound transient IndexedDB clones even when loading a large workspace. */
+const SEARCH_READ_BATCH = 96
 /** Past this many changed pages a full rebuild is cheaper than refreshing them one by one. */
 const SEARCH_REFRESH_LIMIT = 300
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -40,11 +40,15 @@ export const searchTokenize = (value: string) => {
   return [...words, ...cjk]
 }
 
+type SearchFields = { id: string; title: string; preview: string; content: string }
+const createInvertedIndex = () => new MiniSearch<SearchFields>({ fields: ['title', 'preview', 'content'], storeFields: ['id'], tokenize: searchTokenize })
+
 export interface SearchCacheEntry {
   pages: Page[]
-  /** Body text, normalized once for the exact-substring pass and metadata-only updates. */
-  haystackByPage: Map<string, string>
-  index: MiniSearch<{ id: string; title: string; preview: string; content: string }>
+  /** Match against normalized text but excerpt the original Markdown without another read. */
+  bodies: Map<string, { source: string; normalized: string }>
+  /** Share repeated backlink lookups without retaining an index for every term. */
+  lastCandidates?: { query: string; pages: Promise<Page[]> }
 }
 
 const normalizeHaystack = (value: string) => value.normalize('NFKC').toLocaleLowerCase()
@@ -63,16 +67,15 @@ export interface SearchIndex {
   close(): void
   search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<Page[]>
   candidates(db: SearchDatabase, workspaceId: string, query: string, limit?: number): Promise<Page[]>
-  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<SearchHit[]>
+  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<SearchHit[]>
 }
 
 type QueuedMutation = (entry: SearchCacheEntry) => Promise<void> | void
 
 /**
- * Per-workspace search index. Building the MiniSearch index reads every page
- * and document, so the result is cached and invalidated only when a workspace
- * mutation lands. Pending builds and refreshes are shared so concurrent queries
- * wait for a consistent index without duplicating work.
+ * Share one text snapshot per workspace between interactive queries and
+ * reference lookups. Both views receive the same edits, including those
+ * queued during a cold read.
  */
 export class SearchCache implements SearchIndex {
   private readonly cache = new Map<string, SearchCacheEntry>()
@@ -104,25 +107,23 @@ export class SearchCache implements SearchIndex {
   }
 
   private applyUpsert(entry: SearchCacheEntry, page: Page, text?: string) {
-    if (entry.index.has(page.id)) entry.index.discard(page.id)
+    entry.lastCandidates = undefined
     const position = entry.pages.findIndex((candidate) => candidate.id === page.id)
     if (page.deletedAt) {
       if (position >= 0) entry.pages.splice(position, 1)
-      entry.haystackByPage.delete(page.id)
+      entry.bodies.delete(page.id)
       return
     }
-    const content = text !== undefined ? normalizeHaystack(text) : (entry.haystackByPage.get(page.id) ?? '')
-    entry.haystackByPage.set(page.id, content)
+    if (text !== undefined) entry.bodies.set(page.id, { source: text, normalized: normalizeHaystack(text) })
     if (position >= 0) entry.pages[position] = page
     else entry.pages.push(page)
-    entry.index.add({ id: page.id, title: page.title, preview: page.preview, content })
   }
 
   private applyRemove(entry: SearchCacheEntry, pageId: string) {
-    if (entry.index.has(pageId)) entry.index.discard(pageId)
+    entry.lastCandidates = undefined
     const position = entry.pages.findIndex((candidate) => candidate.id === pageId)
     if (position >= 0) entry.pages.splice(position, 1)
-    entry.haystackByPage.delete(pageId)
+    entry.bodies.delete(pageId)
   }
 
   search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
@@ -133,8 +134,8 @@ export class SearchCache implements SearchIndex {
     return searchWorkspaceCandidatesWith(db, this, workspaceId, query, limit)
   }
 
-  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
-    return searchWorkspaceHitsWith(db, this, workspaceId, query, limit, signal)
+  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
+    return searchWorkspaceHitsWith(db, this, workspaceId, query, limit, signal, lockedSections)
   }
 
   /**
@@ -246,6 +247,21 @@ export class SearchCache implements SearchIndex {
     this.generations.clear()
   }
 
+  private async readTexts(workspaceId: string, db: SearchDatabase): Promise<SearchCacheEntry> {
+    const pages = (await db.pages.where('workspaceId').equals(workspaceId).toArray()).filter((page) => !page.deletedAt)
+    const bodies: SearchCacheEntry['bodies'] = new Map()
+    for (let offset = 0; offset < pages.length; offset += SEARCH_READ_BATCH) {
+      const batch = pages.slice(offset, offset + SEARCH_READ_BATCH)
+      const documents = await db.documents.bulkGet(batch.map((page) => page.id))
+      for (const document of documents) {
+        if (!document) continue
+        const source = document.markdown ?? extractText(document.tiptapJson)
+        bodies.set(document.pageId, { source, normalized: normalizeHaystack(source) })
+      }
+    }
+    return { pages, bodies }
+  }
+
   async get(workspaceId: string, db: SearchDatabase): Promise<SearchCacheEntry> {
     const pending = this.pending.get(workspaceId)
     if (pending) return pending
@@ -254,37 +270,7 @@ export class SearchCache implements SearchIndex {
     const generation = this.generations.get(workspaceId) ?? 0
     let build: Promise<SearchCacheEntry> | undefined
     build = (async () => {
-      const pages = (await db.pages.where('workspaceId').equals(workspaceId).toArray()).filter((page) => !page.deletedAt)
-      const pageIds = new Set(pages.map((page) => page.id))
-      const documents = pageIds.size
-        ? (await db.documents.bulkGet([...pageIds])).filter((document): document is PageDocument => Boolean(document))
-        : []
-      const haystackByPage = new Map<string, string>()
-      for (let offset = 0; offset < documents.length; offset += SEARCH_INDEX_CHUNK_SIZE) {
-        for (const document of documents.slice(offset, offset + SEARCH_INDEX_CHUNK_SIZE)) {
-          haystackByPage.set(document.pageId, normalizeHaystack(document.markdown ?? extractText(document.tiptapJson)))
-        }
-        await yieldToEventLoop()
-      }
-      documents.length = 0
-      const index = new MiniSearch<{ id: string; title: string; preview: string; content: string }>({ fields: ['title', 'preview', 'content'], storeFields: ['id'], tokenize: searchTokenize })
-      // Yield after a number of pages or an amount of text, whichever comes
-      // first: tokenizing is proportional to text, and one imported book can
-      // outweigh thousands of ordinary notes.
-      let pagesSinceYield = 0
-      let charactersSinceYield = 0
-      for (const page of pages) {
-        const content = haystackByPage.get(page.id) ?? ''
-        index.add({ id: page.id, title: page.title, preview: page.preview, content })
-        pagesSinceYield += 1
-        charactersSinceYield += content.length
-        if (pagesSinceYield >= SEARCH_INDEX_CHUNK_SIZE || charactersSinceYield >= SEARCH_INDEX_CHUNK_CHARACTERS) {
-          await yieldToEventLoop()
-          pagesSinceYield = 0
-          charactersSinceYield = 0
-        }
-      }
-      const result = { pages, haystackByPage, index }
+      const result = await this.readTexts(workspaceId, db)
       if ((this.generations.get(workspaceId) ?? 0) === generation) {
         this.cache.set(workspaceId, result)
         await this.drainQueued(workspaceId, result, generation)
@@ -300,63 +286,154 @@ export class SearchCache implements SearchIndex {
   }
 }
 
-/**
- * `signal` stops a superseded query (the user kept typing or deleting) at the
- * next chunk instead of letting every stale full scan run to completion.
- */
-export async function searchWorkspaceWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 50, signal?: AbortSignal): Promise<Page[]> {
-  const { pages, haystackByPage, index } = await searchIndex.get(workspaceId, db)
-  signal?.throwIfAborted()
-  // A Chinese phrase yields both a full token and overlapping CJK bigrams.
-  // MiniSearch's default OR combination can otherwise rank pages sharing one
-  // common bigram above an exact title match. Keep exact substring matches at
-  // the front, then require all query tokens, and use fuzzy OR only as a
-  // last-resort completion set.
-  const normalizedQuery = query.normalize('NFKC').toLocaleLowerCase().trim()
-  const exactMatches: Page[] = []
-  for (let offset = 0; offset < pages.length; offset += SEARCH_INDEX_CHUNK_SIZE) {
-    exactMatches.push(...pages.slice(offset, offset + SEARCH_INDEX_CHUNK_SIZE)
-      .filter((page) => pageHeaderHaystack(page).includes(normalizedQuery) || Boolean(haystackByPage.get(page.id)?.includes(normalizedQuery))))
-    await yieldToEventLoop()
-    signal?.throwIfAborted()
-  }
-  const exactIds = exactMatches
-    .sort((left, right) => {
-      const leftTitle = left.title.normalize('NFKC').toLocaleLowerCase()
-      const rightTitle = right.title.normalize('NFKC').toLocaleLowerCase()
-      // Exact title, then titles containing the query, then body-only matches.
-      const rank = (title: string) => title === normalizedQuery ? 2 : title.includes(normalizedQuery) ? 1 : 0
-      return rank(rightTitle) - rank(leftTitle) || right.updatedAt.localeCompare(left.updatedAt)
-    })
-    .map((page) => page.id)
-  const strictIds = index.search(query, { prefix: true, fuzzy: 0.15, combineWith: 'AND' }).map((result) => String(result.id))
-  const combined = new Set([...exactIds, ...strictIds])
-  if (combined.size < limit) {
-    for (const result of index.search(query, { prefix: true, fuzzy: 0.15 })) {
-      combined.add(String(result.id))
-      if (combined.size >= limit) break
+/** Keep exact title, containing title, then exact body hits ahead of token matches. */
+async function exactMatchesFor(entry: SearchCacheEntry, query: string, signal?: AbortSignal) {
+  const needle = normalizeHaystack(query).trim()
+  const matches: { page: Page; rank: number }[] = []
+  let lastYield = performance.now()
+  for (const page of entry.pages) {
+    const title = normalizeHaystack(page.title)
+    const rank = title === needle ? 2 : title.includes(needle) ? 1 : 0
+    if (rank || pageHeaderHaystack(page).includes(needle) || entry.bodies.get(page.id)?.normalized.includes(needle)) {
+      matches.push({ page, rank })
+    }
+    if (performance.now() - lastYield >= 8) {
+      await yieldToEventLoop()
+      signal?.throwIfAborted()
+      lastYield = performance.now()
     }
   }
-  const ids = [...combined].slice(0, limit)
-  const byId = new Map(pages.map((page) => [page.id, page]))
-  return ids.flatMap((id) => byId.get(id) ?? [])
+  return matches.sort((a, b) => b.rank - a.rank || b.page.updatedAt.localeCompare(a.page.updatedAt)).map(({ page }) => page)
 }
 
+const FUZZINESS = 0.15
+const MAX_EDITS = 6
+
 /**
- * Returns a high-recall candidate set using only the cached inverted index.
- * Unlike the user-facing search ranking above, this deliberately avoids the
- * O(page count) exact-substring pass. Callers must verify the small result
- * set before presenting an exact semantic such as an unlinked mention.
+ * A token within d edits of the query must contain at least one of d+1
+ * disjoint fragments intact. The same holds for prefix hits. Filter *before*
+ * Chinese segmentation: the common case never tokenizes a book at all.
+ * MiniSearch still decides which of the candidate words actually match.
  */
+function queryFragments(query: string) {
+  const fragments = new Set<string>()
+  for (const token of searchTokenize(query)) {
+    const count = 1 + Math.min(MAX_EDITS, Math.round(token.length * FUZZINESS))
+    for (let i = 0; i < count; i++) {
+      fragments.add(token.slice(Math.floor(i * token.length / count), Math.floor((i + 1) * token.length / count)))
+    }
+  }
+  return [...fragments]
+}
+
+/** Retain whole word runs where possible, so ICU sees the original boundaries. */
+function candidateText(value: string, fragments: string[], context: number) {
+  const possible = (text: string) => fragments.some((part) => text.includes(part))
+  if (!possible(value)) return ''
+  if (value.length <= 256) return value
+  const words = new Set<string>()
+  for (const match of value.matchAll(/[\p{L}\p{N}_-]+/gu)) {
+    const word = match[0]
+    if (!possible(word)) continue
+    if (word.length <= 2048) {
+      words.add(word)
+      continue
+    }
+    // A single run without punctuation can span a whole book. Keep its
+    // prefix for whole-word matches and overlapping contexts for CJK
+    // bigrams and dictionary words. Never feed the entire run to ICU.
+    const prefix = word.slice(0, context)
+    if (possible(prefix)) words.add(prefix)
+    for (const [run] of word.matchAll(CJK_RUN)) {
+      for (const part of fragments) {
+        let at = run.indexOf(part)
+        while (at >= 0) {
+          words.add(run.slice(Math.max(0, at - context), at + part.length + context))
+          at = run.indexOf(part, at + Math.floor(context / 2))
+        }
+      }
+    }
+  }
+  return [...words].join(' ')
+}
+
+async function queryIndex(entry: SearchCacheEntry, query: string, exact?: ReadonlySet<string>, signal?: AbortSignal) {
+  const index = createInvertedIndex()
+  const fragments = queryFragments(query)
+  if (!fragments.length) return index
+  const context = Math.max(64, normalizeHaystack(query).length + MAX_EDITS + 1)
+  let lastYield = performance.now()
+  for (const page of entry.pages) {
+    if (exact?.has(page.id)) continue
+    const title = candidateText(normalizeHaystack(page.title), fragments, context)
+    const preview = candidateText(normalizeHaystack(page.preview), fragments, context)
+    const content = candidateText(entry.bodies.get(page.id)?.normalized ?? '', fragments, context)
+    if (title || preview || content) index.add({ id: page.id, title, preview, content })
+    if (performance.now() - lastYield >= 8) {
+      await yieldToEventLoop()
+      signal?.throwIfAborted()
+      lastYield = performance.now()
+    }
+  }
+  return index
+}
+
+async function rankedPages(entry: SearchCacheEntry, query: string, limit: number, signal?: AbortSignal) {
+  const exact = await exactMatchesFor(entry, query, signal)
+  if (exact.length >= limit) return exact.slice(0, limit)
+  // Let the worker receive a queued cancellation before doing fuzzy work,
+  // even when the literal pass was fast enough to finish in one turn.
+  if (signal && entry.pages.length >= SEARCH_INDEX_CHUNK_SIZE) await yieldToEventLoop()
+  signal?.throwIfAborted()
+  const ids = new Set(exact.map((page) => page.id))
+  const index = await queryIndex(entry, query, ids, signal)
+  if (!index.documentCount) return exact
+  const byId = new Map(entry.pages.map((page) => [page.id, page]))
+  // A short Chinese bigram on its own is a weak match. Require every token
+  // before filling the remaining slots with looser suggestions.
+  for (const combineWith of ['AND', 'OR'] as const) {
+    const results = index.search(query, { prefix: true, fuzzy: FUZZINESS, maxFuzzy: MAX_EDITS, combineWith })
+    for (const result of results) {
+      const id = String(result.id)
+      const page = byId.get(id)
+      if (!page || ids.has(id)) continue
+      ids.add(id)
+      exact.push(page)
+      if (exact.length >= limit) return exact
+    }
+  }
+  return exact
+}
+
+export async function searchWorkspaceWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 50, signal?: AbortSignal): Promise<Page[]> {
+  signal?.throwIfAborted()
+  const entry = await searchIndex.get(workspaceId, db)
+  signal?.throwIfAborted()
+  return rankedPages(entry, query, limit, signal)
+}
+
+async function referenceCandidates(entry: SearchCacheEntry, query: string): Promise<Page[]> {
+  // Restoring a visible backlinks panel can be the first search at startup.
+  // It must not queue a full-library tokenization ahead of the user's query.
+  const index = await queryIndex(entry, query)
+  const strict = index.search(query, { prefix: true, fuzzy: false, combineWith: 'AND' })
+  const results = strict.length ? strict : index.search(query, { prefix: true, fuzzy: FUZZINESS, maxFuzzy: MAX_EDITS })
+  const byId = new Map(entry.pages.map((page) => [page.id, page]))
+  return results.flatMap((result) => byId.get(String(result.id)) ?? [])
+}
+
 export async function searchWorkspaceCandidatesWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 200): Promise<Page[]> {
-  const { pages, index } = await searchIndex.get(workspaceId, db)
-  const strictIds = index.search(query, { prefix: true, fuzzy: false, combineWith: 'AND' }).map((result) => String(result.id))
-  const fallbackIds = strictIds.length
-    ? []
-    : index.search(query, { prefix: true, fuzzy: 0.15 }).map((result) => String(result.id))
-  const ids = [...new Set([...strictIds, ...fallbackIds])].slice(0, limit)
-  const byId = new Map(pages.map((page) => [page.id, page]))
-  return ids.flatMap((id) => byId.get(id) ?? [])
+  const entry = await searchIndex.get(workspaceId, db)
+  if (entry.lastCandidates?.query !== query) {
+    entry.lastCandidates = { query, pages: referenceCandidates(entry, query) }
+  }
+  const request = entry.lastCandidates
+  try {
+    return (await request.pages).slice(0, limit)
+  } catch (error) {
+    if (entry.lastCandidates === request) entry.lastCandidates = undefined
+    throw error
+  }
 }
 
 export interface SearchHit {
@@ -395,20 +472,21 @@ export function searchQueryTerms(query: string) {
   return terms
 }
 
-function locate(haystack: string, term: string) {
-  return haystack.toLocaleLowerCase().indexOf(term.toLocaleLowerCase())
-}
-
 /** Terms present in `text`; long CJK terms fall back to their bigrams. */
 export function matchedTerms(text: string, terms: string[]) {
+  const lower = text.toLocaleLowerCase()
+  return matchingTerms(terms, (word) => lower.includes(word.toLocaleLowerCase()))
+}
+
+function matchingTerms(terms: string[], contains: (word: string) => boolean) {
   const found: string[] = []
   for (const term of terms) {
-    if (locate(text, term) >= 0) { found.push(term); continue }
+    if (contains(term)) { found.push(term); continue }
     const characters = [...term]
     if (characters.length > 2 && /\p{Script=Han}/u.test(term)) {
       for (let index = 0; index < characters.length - 1; index += 1) {
         const bigram = characters[index]! + characters[index + 1]!
-        if (locate(text, bigram) >= 0 && !found.includes(bigram)) found.push(bigram)
+        if (!found.includes(bigram) && contains(bigram)) found.push(bigram)
       }
     }
   }
@@ -416,10 +494,14 @@ export function matchedTerms(text: string, terms: string[]) {
 }
 
 export function searchSnippet(text: string, terms: string[], radius = 48) {
+  return excerpt(text, text.toLocaleLowerCase(), terms, radius)
+}
+
+function excerpt(text: string, lower: string, terms: string[], radius: number) {
   let first = -1
   let length = 0
   for (const term of terms) {
-    const index = locate(text, term)
+    const index = lower.indexOf(term.toLocaleLowerCase())
     if (index >= 0 && (first < 0 || index < first)) { first = index; length = term.length }
   }
   if (first < 0) return text.slice(0, radius * 3)
@@ -429,19 +511,41 @@ export function searchSnippet(text: string, terms: string[], radius = 48) {
 }
 
 /** Ranked full-text hits with highlighted excerpts. */
-export async function searchWorkspaceHitsWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 30, signal?: AbortSignal): Promise<SearchHit[]> {
+export async function searchWorkspaceHitsWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 30, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<SearchHit[]> {
+  signal?.throwIfAborted()
   const terms = searchQueryTerms(query)
   if (!terms.length) return []
-  const pages = await searchWorkspaceWith(db, searchIndex, workspaceId, terms.join(' '), limit, signal)
-  if (!pages.length) return []
-  const { haystackByPage } = await searchIndex.get(workspaceId, db)
-  const documents = await db.documents.bulkGet(pages.map((page) => page.id))
+  const entry = await searchIndex.get(workspaceId, db)
   signal?.throwIfAborted()
-  return pages.map((page, index) => {
-    const document = documents[index]
-    const raw = document ? (document.markdown ?? extractText(document.tiptapJson)) : (haystackByPage.get(page.id) ?? '')
+  // Apply the lock before ranking and clipping so hidden hits cannot
+  // displace visible notes or send their excerpts to the window.
+  const visible = lockedSections
+    ? { ...entry, pages: entry.pages.filter((page) => !page.locked && !lockedSections.has(page.sectionId ?? '')) }
+    : entry
+  const pages = await rankedPages(visible, terms.join(' '), limit, signal)
+  signal?.throwIfAborted()
+  const hits: SearchHit[] = []
+  let lastYield = performance.now()
+  for (const page of pages) {
+    const body = entry.bodies.get(page.id)
+    let raw = body?.source ?? ''
+    let found: string[] | undefined
+    if (body && raw.length > 8192) {
+      // Locate the hit across the entire book, but strip Markdown only around
+      // it. Keep distant terms for highlighting after the note is opened.
+      const lower = body.normalized.length === raw.length ? body.normalized : raw.toLocaleLowerCase()
+      const title = page.title.toLocaleLowerCase()
+      found = matchingTerms(terms, (word) => title.includes(word.toLocaleLowerCase()) || lower.includes(word.toLocaleLowerCase()))
+      raw = excerpt(raw, lower, found, 320)
+    }
     const text = markdownToPlainText(raw)
-    const found = matchedTerms(`${page.title}\n${text}`, terms)
-    return { page, snippet: found.length ? searchSnippet(text, found) : (page.preview || text.slice(0, 140)), terms: found }
-  })
+    found ??= matchedTerms(`${page.title}\n${text}`, terms)
+    hits.push({ page, snippet: found.length ? searchSnippet(text, found) : (page.preview || text.slice(0, 140)), terms: found })
+    if (performance.now() - lastYield >= 8) {
+      await yieldToEventLoop()
+      signal?.throwIfAborted()
+      lastYield = performance.now()
+    }
+  }
+  return hits
 }
