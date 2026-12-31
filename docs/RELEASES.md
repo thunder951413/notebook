@@ -11,7 +11,7 @@
 3. `cross-platform/apps/tauri/src-tauri/Cargo.toml` → `[package] version`
 4. `cross-platform/apps/tauri/src-tauri/Cargo.lock` → `name = "notebook"` 对应的 `version`
 
-当前就绪版本：**`3.7.0`**（对应 Git 标签 **`desktop-v3.7.0`**）。
+当前就绪版本：**`3.7.1`**（对应 Git 标签 **`desktop-v3.7.1`**）。
 
 ## 2. Release 资产契约
 
@@ -69,17 +69,17 @@ pytest -q
 ### 方式 A：先在 GitHub Actions 演练构建（不公开 Release）
 
 1. 打开 GitHub 仓库 `Actions → Desktop (Tauri) → Run workflow`。
-2. 填写 `version: 3.7.0`，取消勾选 `publish`（设为 `false`）。
+2. 填写 `version: 3.7.1`，取消勾选 `publish`（设为 `false`）。
 3. 三端构建完成后，直接在 Workflow Run 页面下载保留 3 天的演练产物（`Notebook-macos-arm64`、`Notebook-windows-x64-setup`、`Notebook-linux-x64`）做安装冒烟验证。
 
 ### 方式 B：推送标签正式原子发版
 
-确认本地 `main` 分支提交无误后，创建并推送 `desktop-v3.7.0` 标签：
+确认本地 `main` 分支提交无误后，创建并推送 `desktop-v3.7.1` 标签：
 
 ```bash
 git push origin main
-git tag -a desktop-v3.7.0 -m "Notebook Desktop 3.7.0"
-git push origin desktop-v3.7.0
+git tag -a desktop-v3.7.1 -m "Notebook Desktop 3.7.1"
+git push origin desktop-v3.7.1
 ```
 
 推送后，`.github/workflows/desktop-tauri.yml` 会自动并行构建 macOS、Windows、Linux 安装包，写入草稿 Release，并在 `publish` 阶段重新下载四个安装包和校验文件，逐一比对构建任务输出、实际 SHA-256、文件名和校验文件。配置更新公钥时还会验证每个摘要的 Ed25519 签名。验证全部通过后公开 [GitHub Releases](https://github.com/thunder951413/notebook/releases)。
