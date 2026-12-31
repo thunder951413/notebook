@@ -98,7 +98,7 @@ describe('AI review workspace interaction', () => {
     // post-apply state updates happen inside act instead of warning.
     expect(await screen.findByText(/已应用 1 项/)).toBeInTheDocument()
     expect(apply).toHaveBeenCalledWith('proposal', ['change-content'])
-  })
+  }, 15_000)
 })
 
 const updatedAt = '2026-07-26T00:00:00.000Z'

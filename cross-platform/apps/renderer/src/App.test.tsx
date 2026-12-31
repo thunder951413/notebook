@@ -86,7 +86,9 @@ test('three panes: sidebar collections, note list and editor', async () => {
   fireEvent.keyDown(within(commandPalette).getByRole('textbox', { name: '搜索命令、页面和设置' }), { key: 'Enter' })
   // Moving to the Trash is undone from the toast rather than confirmed twice.
   expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument()
-  fireEvent.click(await screen.findByRole('button', { name: '撤销' }, { timeout: 5000 }))
+  const undo = await screen.findByText('撤销', { selector: 'button' }, { timeout: 5000 })
+  expect(undo).toHaveAccessibleName('撤销')
+  fireEvent.click(undo)
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景'), { timeout: 5000 })
 
   fireEvent.keyDown(window, { key: 'p', metaKey: true })
@@ -486,8 +488,13 @@ test('resume a note, search, focus and add a task from the sidebar', async () =>
   render(<FluentProvider theme={webLightTheme}><App /></FluentProvider>)
   await screen.findByLabelText('页面正文')
   const sidebar = within(screen.getByRole('navigation', { name: '导航' }))
+  // The initial sample rows are replaced when the stored notebook roots load.
+  await sidebar.findByText('产品设计', {}, { timeout: 5000 })
   const list = screen.getByRole('region', { name: '笔记列表' })
-  fireEvent.click(within(list).getByText('AI 工作流设计'))
+  // The virtualized list may not render this row in JSDOM's zero-height
+  // viewport. The current notebook's expanded tree displays the same note.
+  fireEvent.click(sidebar.getByRole('treeitem', { name: 'AI 工作流设计' }))
+  await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('AI 工作流设计'))
   const recent = within(await sidebar.findByRole('group', { name: '最近打开' }))
   fireEvent.click(recent.getByRole('button', { name: 'Notebook Next 产品愿景' }))
   await waitFor(() => expect(screen.getByLabelText('页面标题')).toHaveValue('Notebook Next 产品愿景'))

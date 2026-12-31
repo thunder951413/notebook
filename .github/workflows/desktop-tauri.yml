@@ -74,7 +74,8 @@ jobs:
       - name: Test
         working-directory: cross-platform
         run: |
-          pnpm --filter @notebook/renderer test
+          # Keep JSDOM editor sessions from competing for the small macOS runner.
+          pnpm --filter @notebook/renderer test --maxWorkers=2
           (cd apps/tauri && pnpm exec tsc --noEmit -p . && pnpm test)
           cargo test --manifest-path crates/notebook-sync/Cargo.toml
           cargo test --manifest-path crates/notebook-automation/Cargo.toml
