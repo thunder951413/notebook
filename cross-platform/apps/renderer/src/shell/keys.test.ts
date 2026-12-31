@@ -4,6 +4,14 @@ import { hasPrimaryKey, keyHint, shellShortcutAction } from './keys'
 const press = (key: string, modifiers: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>> = {}) => ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...modifiers })
 
 describe('shell shortcuts', () => {
+  test('palette is available on mount without taking Ctrl+P from the editor', () => {
+    expect(shellShortcutAction(press('p', { metaKey: true }), true, true)).toBe('palette')
+    for (const mac of [true, false]) {
+      expect(shellShortcutAction(press('p', { ctrlKey: true }), false, mac)).toBe('palette')
+      expect(shellShortcutAction(press('p', { ctrlKey: true }), true, mac)).toBeUndefined()
+      expect(shellShortcutAction(press('P', { ctrlKey: true, shiftKey: true }), true, mac)).toBe('palette')
+    }
+  })
   test('Mac: ⌘ is the main key, ⌃⌘ toggles the panes', () => {
     expect(shellShortcutAction(press('n', { metaKey: true }), false, true)).toBe('create')
     expect(shellShortcutAction(press('N', { metaKey: true, shiftKey: true }), true, true)).toBe('createPending')

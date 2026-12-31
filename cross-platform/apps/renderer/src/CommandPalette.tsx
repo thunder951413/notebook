@@ -58,7 +58,7 @@ export function CommandPalette({ open, items, pages, searchPageIds, onClose }: C
   const quoted = useMemo(() => parseSearchQuery(text).phrases.length > 0, [text])
   const pageMap = pages?.byId
   const names = pages?.sectionNames
-  const pageIndex = useMemo(() => pageMap && names && new PalettePageIndex(pageMap, names), [pageMap, names])
+  const pageIndex = useMemo(() => pageMap?.size && names ? new PalettePageIndex(pageMap, names) : undefined, [pageMap, names])
   useEffect(() => () => pageIndex?.close(), [pageIndex])
   const direct = useMemo(() => pageMap && normalized && !quoted ? titleMatches(pageMap, normalized) : [], [pageMap, normalized, quoted])
   const currentContent = content?.text === text && content.search === searchPageIds ? content : undefined

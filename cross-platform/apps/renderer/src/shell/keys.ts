@@ -17,7 +17,7 @@ export function hasPrimaryKey(event: KeyEventLike, mac = isMacPlatform()): boole
   return mac ? event.metaKey : event.ctrlKey
 }
 
-export type ShellShortcutAction = 'create' | 'createPending' | 'search' | 'fullTextSearch' | 'toggleSidebar' | 'toggleList' | 'settings'
+export type ShellShortcutAction = 'palette' | 'create' | 'createPending' | 'search' | 'fullTextSearch' | 'toggleSidebar' | 'toggleList' | 'settings'
 
 /** Which shell shortcut a key press is, if any. `inEditor`: the focus is in the document. */
 export function shellShortcutAction(
@@ -26,6 +26,9 @@ export function shellShortcutAction(
   mac = isMacPlatform(),
 ): ShellShortcutAction | undefined {
   const key = event.key.toLowerCase()
+  // Preserve the palette's cross-platform shortcuts and leave bare Ctrl+P
+  // in the editor to Vim. Ctrl+Shift+P still works there.
+  if (key === 'p' && (event.metaKey || (event.ctrlKey && (event.shiftKey || !inEditor)))) return 'palette'
   if (mac) {
     // ⌘N new, ⌘⇧N new note in 待处理, ⌘F list search (outside the editor), ⌘⇧F full-text search, ⌃⌘S sidebar, ⌃⌘L note list, ⌘, settings.
     if (!event.metaKey || event.altKey) return undefined

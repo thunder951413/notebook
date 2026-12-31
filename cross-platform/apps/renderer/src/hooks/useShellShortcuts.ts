@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { shellShortcutAction } from '../shell/keys'
 
 export interface ShellShortcutHandlers {
+  palette: () => void
   create: () => void
   createPending: () => void
   toggleSidebar: () => void

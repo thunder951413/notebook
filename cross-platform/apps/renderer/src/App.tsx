@@ -408,10 +408,6 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target instanceof Element ? event.target : null
-      const editingWithVim = Boolean(target?.closest('.document-editor-content'))
-      const paletteShortcut = event.key.toLocaleLowerCase() === 'p' && (event.metaKey || (event.ctrlKey && (event.shiftKey || !editingWithVim)))
-      if (paletteShortcut) { event.preventDefault(); setCommandPaletteOpen((value) => !value); return }
       if (event.key === 'Escape' && focusMode) setFocusMode(false)
       if (event.key === 'F11') { event.preventDefault(); setFocusMode((value) => !value) }
     }
@@ -642,6 +638,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   const onTreeActivate = useCallback((page: PageSummary, hasChildren: boolean) => { setBrowse('tree'); activateTreePage(page, hasChildren) }, [activateTreePage])
 
   useShellShortcuts({
+    palette: () => setCommandPaletteOpen(value => !value),
     create: () => { void createInScope() },
     createPending: () => { void createPendingNote() },
     toggleSidebar,
