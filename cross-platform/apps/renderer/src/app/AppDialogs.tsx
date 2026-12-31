@@ -26,6 +26,7 @@ export interface AppDialogsProps {
   onOpenPage: (pageId: string) => void
   commandPaletteOpen: boolean
   paletteItems: PaletteItem[]
+  palettePages: ComponentProps<typeof CommandPalette>['pages']
   searchPalettePageIds: (query: string, signal?: AbortSignal) => Promise<string[]>
   onCloseCommandPalette: () => void
   referenceHelpOpen: boolean
@@ -93,6 +94,7 @@ export function AppDialogs(props: AppDialogsProps) {
         <CommandPalette
           open={props.commandPaletteOpen}
           items={props.paletteItems}
+          pages={props.palettePages}
           searchPageIds={props.searchPalettePageIds}
           onClose={props.onCloseCommandPalette}
         />

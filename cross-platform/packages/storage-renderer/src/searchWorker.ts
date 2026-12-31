@@ -13,7 +13,7 @@ async function openSearchDatabase(dbName: string): Promise<SearchDatabase & { cl
   }
 }
 
-type Query = { id: number; workspaceId: string; query: string; limit?: number; lockedSections?: ReadonlySet<string> }
+type Query = { id: number; workspaceId: string; query: string; limit?: number; lockedSections?: ReadonlySet<string>; offset?: number }
 export type SearchWorkerRequest =
   | { type: 'init'; dbName: string }
   | { type: 'close' }
@@ -80,7 +80,7 @@ export class WorkerSearchIndex implements SearchIndex {
     this.worker?.postMessage(message)
   }
 
-  private request<T>(type: 'search' | 'candidates' | 'hits', workspaceId: string, query: string, limit: number | undefined, retry: () => Promise<T>, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<T> {
+  private request<T>(type: 'search' | 'candidates' | 'hits', workspaceId: string, query: string, limit: number | undefined, retry: () => Promise<T>, signal?: AbortSignal, lockedSections?: ReadonlySet<string>, offset?: number): Promise<T> {
     if (!this.worker) return retry()
     if (signal?.aborted) {
       return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
@@ -97,7 +97,7 @@ export class WorkerSearchIndex implements SearchIndex {
       signal?.addEventListener('abort', onAbort, { once: true })
       const done = <V>(settle: (value: V) => void) => (value: V) => { signal?.removeEventListener('abort', onAbort); settle(value) }
       this.pending.set(id, { resolve: done(resolve as (value: unknown) => void), reject: done(reject), retry })
-      this.post({ type, id, workspaceId, query, limit, lockedSections })
+      this.post({ type, id, workspaceId, query, limit, lockedSections, offset })
     })
   }
 
@@ -136,16 +136,16 @@ export class WorkerSearchIndex implements SearchIndex {
     this.fallback = undefined
   }
 
-  search(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
-    return this.request<Page[]>('search', workspaceId, query, limit, () => this.local().search(db, workspaceId, query, limit, signal), signal)
+  search(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
+    return this.request<Page[]>('search', workspaceId, query, limit, () => this.local().search(db, workspaceId, query, limit, signal, lockedSections), signal, lockedSections)
   }
 
   candidates(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number) {
     return this.request<Page[]>('candidates', workspaceId, query, limit, () => this.local().candidates(db, workspaceId, query, limit))
   }
 
-  hits(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
-    return this.request<SearchHit[]>('hits', workspaceId, query, limit, () => this.local().hits(db, workspaceId, query, limit, signal, lockedSections), signal, lockedSections)
+  hits(db: NotebookRendererDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>, offset?: number) {
+    return this.request<SearchHit[]>('hits', workspaceId, query, limit, () => this.local().hits(db, workspaceId, query, limit, signal, lockedSections, offset), signal, lockedSections, offset)
   }
 }
 
@@ -209,10 +209,10 @@ export function createSearchWorkerHandler(reply: (message: SearchWorkerResponse)
             return
           }
           const result = message.type === 'search'
-            ? await cache.search(db, message.workspaceId, message.query, message.limit, controller.signal)
+            ? await cache.search(db, message.workspaceId, message.query, message.limit, controller.signal, message.lockedSections)
             : message.type === 'candidates'
               ? await cache.candidates(db, message.workspaceId, message.query, message.limit)
-              : await cache.hits(db, message.workspaceId, message.query, message.limit, controller.signal, message.lockedSections)
+              : await cache.hits(db, message.workspaceId, message.query, message.limit, controller.signal, message.lockedSections, message.offset)
           if (!closed) reply({ id: message.id, result })
         } catch (error: unknown) {
           if (!closed) reply({ id: message.id, error: error instanceof Error ? error.message : String(error) })

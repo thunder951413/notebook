@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { parseSearchQuery } from '@notebook/storage-renderer'
 import MiniSearch from 'minisearch'
 import { Button, Input } from '@fluentui/react-components'
 import {
@@ -10,6 +11,7 @@ import {
   WindowConsole20Regular,
 } from '@fluentui/react-icons'
 import { keyHint } from './shell/keys'
+import { PAGE_ROWS, PalettePageIndex, paletteRows, titleMatches, type PalettePages } from './search/palettePages'
 
 export type PaletteGroup = 'command' | 'page' | 'setting'
 
@@ -29,6 +31,7 @@ export interface PaletteItem {
 interface CommandPaletteProps {
   open: boolean
   items: PaletteItem[]
+  pages?: PalettePages
   searchPageIds?: (query: string, signal?: AbortSignal) => Promise<string[]>
   onClose: () => void
 }
@@ -38,17 +41,38 @@ const RECENT_COMMANDS_KEY = 'notebook-recent-commands-v1'
 const groupLabels: Record<PaletteGroup, string> = { command: '命令', page: '页面', setting: '设置' }
 const groupIcons = { command: <WindowConsole20Regular />, page: <Document20Regular />, setting: <Settings20Regular /> }
 
-export function CommandPalette({ open, items, searchPageIds, onClose }: CommandPaletteProps) {
+export function CommandPalette({ open, items, pages, searchPageIds, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState<string>()
   const [confirmItem, setConfirmItem] = useState<PaletteItem>()
-  const [contentPageIds, setContentPageIds] = useState<string[]>([])
-  const [pinnedIds, setPinnedIds] = useState<string[]>(readStringList(PINNED_KEY))
-  const [recentCommandIds, setRecentCommandIds] = useState<string[]>(readStringList(RECENT_COMMANDS_KEY))
+  const [composing, setComposing] = useState(false)
+  const [content, setContent] = useState<{ text: string; search: typeof searchPageIds; ids: string[]; failed?: boolean }>()
+  const [metadata, setMetadata] = useState<{ text: string; index: PalettePageIndex; ids: string[] }>()
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => readStringList(PINNED_KEY))
+  const [recentCommandIds, setRecentCommandIds] = useState<string[]>(() => readStringList(RECENT_COMMANDS_KEY))
   const inputRef = useRef<HTMLInputElement>(null)
+  const selectedRef = useRef<HTMLDivElement>(null)
 
-  // Use the same unique items for indexing, display and command dispatch.
-  // MiniSearch throws if a refresh supplies the same page twice.
+  const text = open && !composing ? query.trim() : ''
+  const normalized = text.toLowerCase()
+  const quoted = useMemo(() => parseSearchQuery(text).phrases.length > 0, [text])
+  const pageMap = pages?.byId
+  const names = pages?.sectionNames
+  const pageIndex = useMemo(() => pageMap && names && new PalettePageIndex(pageMap, names), [pageMap, names])
+  useEffect(() => () => pageIndex?.close(), [pageIndex])
+  const direct = useMemo(() => pageMap && normalized && !quoted ? titleMatches(pageMap, normalized) : [], [pageMap, normalized, quoted])
+  const currentContent = content?.text === text && content.search === searchPageIds ? content : undefined
+  const currentMetadata = metadata?.text === normalized && metadata.index === pageIndex ? metadata : undefined
+  const searching = (searchPageIds && text.length >= 2 && !currentContent)
+    || (pageIndex && normalized && !quoted && direct.length < PAGE_ROWS && !currentMetadata)
+
+  useEffect(() => {
+    setMetadata(undefined)
+    if (!pageIndex || !normalized || quoted || direct.length >= PAGE_ROWS) return
+    return pageIndex.search(normalized, ids => setMetadata({ text: normalized, index: pageIndex, ids }))
+  }, [pageIndex, normalized, quoted, direct])
+
+  // Only the small set of commands and settings is indexed on the UI thread.
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items])
   const index = useMemo(() => {
     const next = new MiniSearch({ fields: ['title', 'subtitle', 'keywords'], storeFields: ['id'], searchOptions: { fuzzy: 0.25, prefix: true, boost: { title: 4, keywords: 2 } } })
@@ -57,18 +81,23 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
   }, [byId])
 
   const visibleItems = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase()
+    if (composing) return []
     if (normalized) {
-      const localMatches = index.search(normalized)
+      // Quoted page matches must come from the same literal check as full-text search.
+      const localMatches = quoted ? [] : index.search(normalized)
         .map((result) => byId.get(String(result.id)))
         .filter((item): item is PaletteItem => Boolean(item))
-      const contentMatches = contentPageIds.flatMap((id) => byId.get(`page:${id}`) ?? [])
+      const contentPageIds = currentContent?.ids ?? []
+      const metadataIds = currentMetadata?.ids ?? []
+      const contentMatches = pages
+        ? paletteRows(pages, [...direct, ...metadataIds, ...contentPageIds])
+        : contentPageIds.flatMap((id) => byId.get(`page:${id}`) ?? [])
       return [...new Map([...localMatches, ...contentMatches].map((item) => [item.id, item])).values()]
         .sort((left, right) => matchPriority(left, normalized) - matchPriority(right, normalized))
     }
     const pinned = new Map(pinnedIds.map((id, position) => [id, position]))
     const recentCommands = new Map(recentCommandIds.map((id, position) => [id, position]))
-    return [...byId.values()].sort((left, right) => {
+    return [...byId.values(), ...(open && pages ? paletteRows(pages) : [])].sort((left, right) => {
       if (left.group !== right.group) return groupOrder(left.group) - groupOrder(right.group)
       if (left.group === 'command') {
         const leftPinned = pinned.get(left.id)
@@ -81,70 +110,67 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
       if (left.group === 'page' && left.recent !== right.recent) return left.recent ? -1 : 1
       return 0
     })
-  }, [byId, contentPageIds, index, pinnedIds, query, recentCommandIds])
+  }, [open, composing, byId, currentContent, direct, index, currentMetadata, normalized, pages, pinnedIds, quoted, recentCommandIds])
 
   const grouped = useMemo(() => (['command', 'page', 'setting'] as PaletteGroup[]).map((group) => ({
     group,
-    items: visibleItems.filter((item) => item.group === group).slice(0, group === 'setting' ? 6 : 10),
+    items: visibleItems.filter((item) => item.group === group).slice(0, group === 'setting' ? 6 : PAGE_ROWS),
   })).filter((section) => section.items.length), [visibleItems])
   const flatItems = grouped.flatMap((section) => section.items)
 
-  useEffect(() => {
-    if (!open) return
-    setQuery('')
-    setContentPageIds([])
-    setConfirmItem(undefined)
-    window.requestAnimationFrame(() => inputRef.current?.focus())
+  useLayoutEffect(() => {
+    if (open) inputRef.current?.focus()
+    else {
+      setQuery('')
+      setComposing(false)
+      setConfirmItem(undefined)
+    }
   }, [open])
 
   useEffect(() => {
-    const normalized = query.trim()
-    // A single character is already covered by the small in-memory title and
-    // preview index above. Starting a full-body search for "u" or one CJK
-    // character is both noisy and used to trigger the expensive cold index
-    // build on the first keystroke.
-    if (!open || normalized.length < 2 || !searchPageIds) {
-      setContentPageIds([])
-      return
-    }
+    setContent(undefined)
+    // Single characters use only the light page metadata search.
+    if (text.length < 2 || !searchPageIds) return
     // Deleting one character at a time starts a search on every pause; abort
     // the superseded one so stale full-body scans do not pile up.
     const controller = new AbortController()
-    setContentPageIds([])
     const timer = window.setTimeout(() => {
-      void searchPageIds(normalized, controller.signal).then((ids) => {
-        if (!controller.signal.aborted) setContentPageIds(ids)
+      void searchPageIds(text, controller.signal).then((ids) => {
+        if (!controller.signal.aborted) setContent({ text, search: searchPageIds, ids })
       }).catch(() => {
-        if (!controller.signal.aborted) setContentPageIds([])
+        if (!controller.signal.aborted) setContent({ text, search: searchPageIds, ids: [], failed: true })
       })
     }, 160)
     return () => {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [open, query, searchPageIds])
+  }, [text, searchPageIds])
 
   useEffect(() => {
     if (!open) return
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== 'Escape') return
+      if (event.defaultPrevented || event.key !== 'Escape' || composing || event.isComposing) return
       event.preventDefault()
       if (confirmItem) { setConfirmItem(undefined); window.requestAnimationFrame(() => inputRef.current?.focus()) }
       else onClose()
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [confirmItem, onClose, open])
+  }, [composing, confirmItem, onClose, open])
 
   useEffect(() => {
     if (!open || !flatItems.length) { setActiveId(undefined); return }
     if (!flatItems.some((item) => item.id === activeId)) {
-      const normalized = query.trim().toLocaleLowerCase()
       const directPage = normalized ? flatItems.find((item) => item.group === 'page' && item.title.trim().toLocaleLowerCase() === normalized)
         ?? flatItems.find((item) => item.group === 'page' && item.title.trim().toLocaleLowerCase().startsWith(normalized)) : undefined
       setActiveId((directPage ?? flatItems[0])?.id)
     }
-  }, [activeId, flatItems, open, query])
+  }, [activeId, flatItems, open, normalized])
+
+  useLayoutEffect(() => {
+    selectedRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeId])
 
   if (!open) return null
 
@@ -195,7 +221,11 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
         <p>{confirmItem.confirmDescription ?? '这项操作会修改或删除数据，请确认是否继续。'}</p>
         <div><Button autoFocus onClick={() => { setConfirmItem(undefined); window.requestAnimationFrame(() => inputRef.current?.focus()) }}>取消</Button><Button appearance="primary" onClick={confirmDangerous}>{confirmItem.confirmLabel ?? '确认执行'}</Button></div>
       </div> : <>
-        <div className="command-palette-search"><Search20Regular /><Input ref={inputRef} value={query} onChange={(_, data) => { setQuery(data.value); setActiveId(undefined) }} placeholder="搜索命令、页面标题、正文和设置…" aria-label="搜索命令、页面和设置" onKeyDown={(event) => {
+        <div className="command-palette-search"><Search20Regular /><Input ref={inputRef} value={query} onChange={(_, data) => { setQuery(data.value); setActiveId(undefined) }}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={(event) => { setQuery(event.currentTarget.value); setComposing(false) }}
+          placeholder="搜索命令、页面标题、正文和设置…" aria-label="搜索命令、页面和设置" onKeyDown={(event) => {
+          if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'ArrowDown') { event.preventDefault(); moveActive(1) }
           if (event.key === 'ArrowUp') { event.preventDefault(); moveActive(-1) }
           if (event.key === 'Enter') { event.preventDefault(); const item = flatItems.find((candidate) => candidate.id === activeId); if (item) execute(item) }
@@ -204,11 +234,15 @@ export function CommandPalette({ open, items, searchPageIds, onClose }: CommandP
         <div className="command-palette-results" role="listbox" aria-label="命令面板结果" aria-activedescendant={activeId ? `palette-${activeId}` : undefined}>
           {grouped.length ? grouped.map((section) => <section key={section.group} className="command-palette-group">
             <header>{groupIcons[section.group]}<span>{groupLabels[section.group]}</span></header>
-            {section.items.map((item) => <div key={item.id} id={`palette-${item.id}`} className={`command-palette-row ${activeId === item.id ? 'active' : ''} ${item.dangerous ? 'dangerous' : ''}`} role="option" aria-selected={activeId === item.id} onMouseMove={() => setActiveId(item.id)}>
+            {section.items.map((item) => <div key={item.id} ref={activeId === item.id ? selectedRef : undefined} id={`palette-${item.id}`} className={`command-palette-row ${activeId === item.id ? 'active' : ''} ${item.dangerous ? 'dangerous' : ''}`} role="option" aria-selected={activeId === item.id} onMouseMove={() => setActiveId(item.id)}>
               <button className="command-palette-main-action" onClick={() => execute(item)}><span><strong>{item.title}</strong>{item.subtitle && <small>{item.subtitle}</small>}</span>{item.recent && item.group === 'page' && <em>最近</em>}{item.dangerous && <em>需确认</em>}</button>
               {item.group === 'command' && <button className="command-pin" aria-label={pinnedIds.includes(item.id) ? `取消固定：${item.title}` : `固定命令：${item.title}`} title={pinnedIds.includes(item.id) ? '取消固定' : '固定到顶部'} onClick={() => togglePinned(item.id)}>{pinnedIds.includes(item.id) ? <Star16Filled /> : <Star16Regular />}</button>}
             </div>)}
-          </section>) : <div className="command-palette-empty"><Search20Regular /><strong>没有匹配结果</strong><span>尝试输入页面标题、正文内容、功能名称或设置项。</span></div>}
+          </section>) : <div className="command-palette-empty" role="status">
+            <Search20Regular />
+            <strong>{composing ? '正在输入…' : searching ? '正在搜索…' : currentContent?.failed ? '暂时无法搜索正文，请稍后重试。' : '没有匹配结果'}</strong>
+            {!composing && !searching && !currentContent?.failed && <span>尝试输入页面标题、正文内容、功能名称或设置项。</span>}
+          </div>}
         </div>
         <footer><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></footer>
       </>}

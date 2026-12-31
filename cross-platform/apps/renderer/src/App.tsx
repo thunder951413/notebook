@@ -126,7 +126,8 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   const [encryptedExportOpen, setEncryptedExportOpen] = useState(false)
   const [encryptedImportRequest, setEncryptedImportRequest] = useState<{ file: ImportFile; rest: ImportFile[] }>()
   const [privacyUnlocked, setPrivacyUnlocked] = useState(false)
-  const searchHits = useMemo(() => searchWorkspaceHits && ((text: string, signal?: AbortSignal) => searchWorkspaceHits(text, privacyUnlocked, signal)), [privacyUnlocked, searchWorkspaceHits])
+  const searchHits = useMemo(() => searchWorkspaceHits && ((text: string, signal?: AbortSignal, limit?: number, offset?: number) =>
+    searchWorkspaceHits(text, privacyUnlocked, signal, limit, offset)), [privacyUnlocked, searchWorkspaceHits])
   const [privacyConfigured, setPrivacyConfigured] = useState(() => hasPrivacyLock())
   const [privacyPrompt, setPrivacyPrompt] = useState<{ mode: 'setup' | 'unlock'; notebookId?: string }>()
   const [referencePickerOpen, setReferencePickerOpen] = useState(false)
@@ -534,18 +535,18 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
   chooseScopeRef.current = chooseScope
   useEffect(() => window.notebookDesktop?.events.onOpenTasks?.(() => chooseScopeRef.current({ kind: 'tasks' })), [])
 
+  const accessiblePagesById = useMemo(() => new Map(accessiblePages.map(page => [page.id, page])), [accessiblePages])
   const recentNotes = useMemo(() => {
-    const visible = new Map(accessiblePages.filter(page => page.kind !== 'task').map(page => [page.id, page]))
     return [...recentPageIds].reverse().flatMap(id => {
-      const note = visible.get(id)
-      if (!note || (hasActivePage && activePage === id && !assistant)) return []
+      const note = accessiblePagesById.get(id)
+      if (!note || note.kind === 'task' || (hasActivePage && activePage === id && !assistant)) return []
       const location = notebookBySection.get(note.sectionId)?.name
       return [{ id, label: note.title.trim() || '无标题页面', location }]
     }).slice(0, 3)
-  }, [accessiblePages, recentPageIds, hasActivePage, activePage, notebookBySection, assistant])
+  }, [accessiblePagesById, recentPageIds, hasActivePage, activePage, notebookBySection, assistant])
   const exportNotebookTarget = hasActivePage && pageNotebook ? pageNotebook : currentNotebook
-  const { paletteItems, searchPalettePageIds } = useCommandPaletteItems({
-    open: commandPaletteOpen, createPendingNote, syncState, currentSection, activeArea, currentNotebook, hasActivePage, focusMode, vimEnabled, privacyUnlocked, navigationOpen, recentPageIds, accessiblePages, accessibleTrashPages, notebooks, currentPage, createPage, openDailyNote, createPageFromMarkdown, clipFromClipboard,
+  const { paletteItems, palettePages, searchPalettePageIds } = useCommandPaletteItems({
+    open: commandPaletteOpen, createPendingNote, syncState, currentSection, activeArea, currentNotebook, hasActivePage, focusMode, vimEnabled, privacyUnlocked, navigationOpen, recentPageIds, accessiblePagesById, accessibleTrashPages, notebooks, currentPage, createPage, openDailyNote, createPageFromMarkdown, clipFromClipboard,
     selectArea: (area) => chooseScope(area === 'notes' ? { kind: 'all' } : { kind: area }),
     openPage, toggleNavigation, syncNow,
     chooseImport: () => chooseImport(transferContext),
@@ -807,7 +808,7 @@ export function App({ theme = 'light', themePreference = 'system', accentColor =
         }}
         fullTextQuery={fullTextQuery} searchHits={searchHits} notebookNameForSection={(sectionId) => notebookBySection.get(sectionId)?.name ?? ''}
         onCloseFullText={() => setFullTextQuery(undefined)} onOpenPage={openPage}
-        commandPaletteOpen={commandPaletteOpen} paletteItems={paletteItems} searchPalettePageIds={searchPalettePageIds} onCloseCommandPalette={() => setCommandPaletteOpen(false)}
+        commandPaletteOpen={commandPaletteOpen} paletteItems={paletteItems} palettePages={palettePages} searchPalettePageIds={searchPalettePageIds} onCloseCommandPalette={() => setCommandPaletteOpen(false)}
         referenceHelpOpen={referenceHelpOpen} onCloseReferenceHelp={() => setReferenceHelpOpen(false)}
         createRequest={createRequest} onCloseCreateRequest={() => setCreateRequest(undefined)}
         onCreateItem={async (name) => {

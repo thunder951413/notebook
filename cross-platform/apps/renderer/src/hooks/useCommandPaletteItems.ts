@@ -22,7 +22,7 @@ export interface CommandPaletteOptions {
   privacyUnlocked: boolean
   navigationOpen: boolean
   recentPageIds: string[]
-  accessiblePages: PageSummary[]
+  accessiblePagesById: ReadonlyMap<string, PageSummary>
   accessibleTrashPages: PageSummary[]
   notebooks: NotebookSummary[]
   currentPage: PageSummary
@@ -65,7 +65,7 @@ export interface CommandPaletteOptions {
  * behavior can change without touching the tree or editor code.
  */
 export function useCommandPaletteItems(options: CommandPaletteOptions) {
-  const { open = true, accessiblePages, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, recentPageIds, notebooks } = options
+  const { open = true, accessiblePagesById, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, recentPageIds, notebooks } = options
 
   // `options` is a fresh object on every App render; depending on it would
   // restart the palette's full-text search whenever anything else re-rendered.
@@ -74,12 +74,15 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
     await searchWorkspace(searchTerm, 50, privacyUnlocked, signal)
   ).map((page) => page.id), [privacyUnlocked, searchWorkspace])
 
+  const { openPage } = options
+  const sectionNames = useMemo(() => new Map(notebooks.flatMap(notebook =>
+    notebook.sections.map(section => [section.id, section.name] as const))), [notebooks])
+  const palettePages = useMemo(() => ({
+    byId: accessiblePagesById, sectionNames, recentIds: recentPageIds, openPage,
+  }), [accessiblePagesById, sectionNames, recentPageIds, openPage])
+
   const paletteItems: PaletteItem[] = useMemo(() => {
     if (!open) return []
-    const sectionNames = new Map<string, string>()
-    for (const notebook of notebooks) {
-      for (const section of notebook.sections) sectionNames.set(section.id, section.name)
-    }
     const commands: Array<PaletteItem | false | undefined> = [
       currentSection && activeArea === 'notes' && { id: 'command:new-page', group: 'command', title: '新建页面', subtitle: currentSection.name, keywords: '笔记 新建 markdown', run: () => { void options.createPage(currentSection.id).then((id) => options.openPage(id, { sectionId: currentSection.id, kind: 'document', trash: false, focus: true })) } },
       currentSection && activeArea === 'notes' && { id: 'command:daily-note', group: 'command', title: '打开今天的日记', subtitle: '同一天只创建一篇', keywords: '每日笔记 日记 journal daily', run: () => { void options.openDailyNote() } },
@@ -137,21 +140,9 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
       // Not marked dangerous: the move can be undone from the toast, and trashPage asks itself when links or sub-pages are affected.
       hasActivePage && activeArea !== 'trash' && { id: 'command:delete-page', group: 'command', title: '将当前页面移到回收站', subtitle: currentPage.title, keywords: '删除 笔记 任务', run: () => options.trashPage(currentPage.id) },
       hasActivePage && activeArea === 'trash' && { id: 'command:restore-page', group: 'command', title: '恢复当前页面', subtitle: currentPage.title, keywords: '撤销 删除', run: () => { void options.restorePage(currentPage.id).then(() => options.openPage(currentPage.id, { sectionId: currentPage.sectionId, kind: currentPage.kind === 'task' ? 'task' : 'document', trash: false })) } },
-      hasActivePage && activeArea === 'trash' && { id: 'command:purge-page', group: 'command', title: '永久删除当前页面', subtitle: currentPage.title, keywords: '彻底 清除', dangerous: true, confirmDescription: `“${currentPage.title}”及其历史和附件引用将被永久删除，无法恢复。`, confirmLabel: '永久删除', run: () => { void options.purgePage(currentPage.id).then(() => options.setActivePage(accessibleTrashPages.find((page) => page.id !== currentPage.id)?.id ?? accessiblePages[0]?.id ?? '')) } },
+      hasActivePage && activeArea === 'trash' && { id: 'command:purge-page', group: 'command', title: '永久删除当前页面', subtitle: currentPage.title, keywords: '彻底 清除', dangerous: true, confirmDescription: `“${currentPage.title}”及其历史和附件引用将被永久删除，无法恢复。`, confirmLabel: '永久删除', run: () => { void options.purgePage(currentPage.id).then(() => options.setActivePage(accessibleTrashPages.find((page) => page.id !== currentPage.id)?.id ?? accessiblePagesById.keys().next().value ?? '')) } },
       currentNotebook && activeArea === 'notes' && (!currentNotebook.locked || options.privacyUnlocked) && { id: 'command:delete-notebook', group: 'command', title: '删除当前笔记本及全部内容', subtitle: currentNotebook.name, keywords: '工作区 永久', dangerous: true, confirmDescription: `“${currentNotebook.name}”中的全部分区、页面、任务、附件和历史版本都会被删除，无法撤销。`, confirmLabel: '删除整个笔记本', run: () => { void options.deleteNotebook(currentNotebook.id) } },
     ]
-    const recentOrder = new Map([...recentPageIds].reverse().map((id, index) => [id, index]))
-    const pageItems = [...accessiblePages].sort((left, right) => (recentOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (recentOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER)).map<PaletteItem>((page) => ({
-      id: `page:${page.id}`,
-      group: 'page',
-      title: page.title,
-      subtitle: `${page.kind === 'task' ? '任务' : '页面'} · ${sectionNames.get(page.sectionId) ?? '未分类'}`,
-      keywords: `${page.preview} ${page.tags.join(' ')}`,
-      recent: recentOrder.has(page.id),
-      run: () => {
-        options.openPage(page.id)
-      },
-    }))
     const openSettings = (page: SettingsPageId) => { options.setSettingsPage(page); options.setSettingsOpen(true) }
     const settings: PaletteItem[] = [
       { id: 'setting:general', group: 'setting', title: '常规设置', subtitle: '外观、主题和工作状态', keywords: '颜色 深色 浅色 快速记录', run: () => openSettings('general') },
@@ -161,8 +152,8 @@ export function useCommandPaletteItems(options: CommandPaletteOptions) {
       { id: 'setting:privacy', group: 'setting', title: '隐私笔记本', subtitle: '解锁、密码与加密说明', keywords: '安全 锁定 AES', run: () => openSettings('services') },
       { id: 'setting:ai', group: 'setting', title: 'AI 与自动化', subtitle: 'AI 模型、本地自动化接口与待审阅修改', keywords: '智能 模型 api key 接口 提案', run: () => openSettings('automation') },
     ]
-    return [...commands.filter((item): item is PaletteItem => Boolean(item)), ...pageItems, ...settings]
-  }, [open, accessiblePages, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, recentPageIds, notebooks, options])
+    return [...commands.filter((item): item is PaletteItem => Boolean(item)), ...settings]
+  }, [open, accessiblePagesById, accessibleTrashPages, currentPage, currentSection, currentNotebook, hasActivePage, activeArea, options])
 
-  return { paletteItems, searchPalettePageIds }
+  return { paletteItems, palettePages, searchPalettePageIds }
 }

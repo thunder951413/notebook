@@ -83,7 +83,7 @@ test('full-text search waits for the initial workspace and can recover after an 
   await act(() => result.current.reloadWorkspace())
   const controller = new AbortController()
   await result.current.searchWorkspaceHits!('报告', false, controller.signal)
-  expect(requested).toHaveBeenCalledWith(expect.any(String), '报告', 40, controller.signal, expect.any(Set))
+  expect(requested).toHaveBeenCalledWith(expect.any(String), '报告', 40, controller.signal, expect.any(Set), 0)
 })
 
 test('updatePage mirrors the patched page locally without a full library reload', async () => {
@@ -349,4 +349,17 @@ test('bounds in-memory documents cache to MAX_LOADED_DOCUMENTS while retaining t
   })
   expect(listPageTagsSpy).not.toHaveBeenCalled()
   expect(result.current.pages.find((page) => page.id === pinnedId)?.tags).toEqual(['架构'])
+})
+
+test('the palette supplies its scope before the worker limit and only searches after startup', async () => {
+  const requested = vi.spyOn(automationRepository, 'searchWorkspace').mockResolvedValue([])
+  const { result } = renderHook(() => useWorkspaceData())
+  await result.current.searchWorkspace('实验室', 50)
+  expect(requested).not.toHaveBeenCalled()
+  await waitFor(() => expect(result.current.referenceIndexRevision).toBeGreaterThan(0))
+  const controller = new AbortController()
+  await result.current.searchWorkspace('实验室', 50, false, controller.signal)
+  expect(requested).toHaveBeenCalledWith(expect.any(String), '实验室', 50, controller.signal, expect.any(Set))
+  await result.current.searchWorkspace('实验室', 50, true, controller.signal)
+  expect(requested).toHaveBeenLastCalledWith(expect.any(String), '实验室', 50, controller.signal, undefined)
 })

@@ -35,22 +35,34 @@ export function takePendingFind(pageId: string) {
   return detail
 }
 
+const PAGE_SIZE = 40
+type Search = (query: string, signal: AbortSignal, limit: number, offset: number) => Promise<SearchHit[]>
+interface Results {
+  text: string
+  search: Search
+  signal: AbortSignal
+  hits: SearchHit[]
+  next?: number
+  status?: 'failed' | 'loadingMore' | 'retry'
+}
+
 /**
  * Searches titles and bodies of every note (renderer inverted index with
  * Chinese word segmentation and bigrams) and shows highlighted excerpts.
  */
 export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen, onClose }: {
   initialQuery?: string
-  search: ((query: string, signal?: AbortSignal) => Promise<SearchHit[]>) | undefined
+  search: Search | undefined
   notebookName: (sectionId: string) => string
   onOpen: (hit: SearchHit) => void
   onClose: () => void
 }) {
   const [query, setQuery] = useState(initialQuery)
   const [composing, setComposing] = useState(false)
-  const [result, setResult] = useState<{ text: string; search: typeof search; hits: SearchHit[]; failed?: boolean }>()
+  const [result, setResult] = useState<Results>()
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const selectedRef = useRef<HTMLButtonElement>(null)
   const text = composing ? '' : query.trim()
   // Ignore the previous selection while a new query or privacy scope is pending.
   const current = result?.text === text && result.search === search ? result : undefined
@@ -62,20 +74,44 @@ export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen
     inputRef.current?.select()
   }, [])
 
+  useLayoutEffect(() => {
+    selectedRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [active, current?.text])
+
   useEffect(() => {
     setResult(undefined)
     setActive(0)
     if (!text || !search) return
     const controller = new AbortController()
+    const { signal } = controller
     const timer = window.setTimeout(() => {
-      void search(text, controller.signal).then((results) => {
-        if (!controller.signal.aborted) setResult({ text, search, hits: results })
+      // One extra visible hit distinguishes exactly 40 matches from a partial list.
+      void search(text, signal, PAGE_SIZE + 1, 0).then((results) => {
+        if (!signal.aborted) setResult({ text, search, signal, hits: results.slice(0, PAGE_SIZE), next: results.length > PAGE_SIZE ? PAGE_SIZE : undefined })
       }).catch(() => {
-        if (!controller.signal.aborted) setResult({ text, search, hits: [], failed: true })
+        if (!signal.aborted) setResult({ text, search, signal, hits: [], status: 'failed' })
       })
     }, 140)
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [text, search])
+
+  const loadMore = async () => {
+    if (current?.next === undefined || current.status === 'loadingMore') return
+    const { signal, next } = current
+    inputRef.current?.focus({ preventScroll: true })
+    setResult({ ...current, status: 'loadingMore' })
+    try {
+      const results = await current.search(text, signal, PAGE_SIZE + 1, next)
+      if (signal.aborted) return
+      // Edits during pagination can move a hit across the boundary.
+      const byId = new Map(hits.map(hit => [hit.page.id, hit]))
+      for (const hit of results.slice(0, PAGE_SIZE)) byId.set(hit.page.id, hit)
+      setResult({ ...current, hits: [...byId.values()], next: results.length > PAGE_SIZE ? next + PAGE_SIZE : undefined, status: undefined })
+      if (byId.size > hits.length) setActive(hits.length)
+    } catch {
+      if (!signal.aborted) setResult({ ...current, status: 'retry' })
+    }
+  }
 
   const choose = (hit: SearchHit | undefined) => { if (hit) onOpen(hit) }
 
@@ -98,7 +134,11 @@ export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen
           onKeyDown={(event) => {
             if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape') { event.preventDefault(); onClose() }
-            else if (event.key === 'ArrowDown' && hits.length) { event.preventDefault(); setActive((value) => (value + 1) % hits.length) }
+            else if (event.key === 'ArrowDown' && hits.length) {
+              event.preventDefault()
+              if (active === hits.length - 1 && current?.next !== undefined) void loadMore()
+              else setActive((value) => (value + 1) % hits.length)
+            }
             else if (event.key === 'ArrowUp' && hits.length) { event.preventDefault(); setActive((value) => (value - 1 + hits.length) % hits.length) }
             else if (event.key === 'Enter') { event.preventDefault(); choose(hits[active]) }
           }}
@@ -107,16 +147,17 @@ export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen
       </div>
       <div id="full-text-search-results" className="full-text-search-results" role="listbox" aria-label="搜索结果">
         {!query.trim() && <p className="full-text-search-empty">输入关键词，同时搜索标题和正文。多个词用空格分开，"引号" 内为完整短语。</p>}
-        {current?.failed && <p className="full-text-search-empty" role="alert">暂时无法搜索，请稍后重试。</p>}
-        {current && !current.failed && !hits.length && <p className="full-text-search-empty">没有找到包含“{text}”的笔记。</p>}
+        {current?.status === 'failed' && <p className="full-text-search-empty" role="alert">暂时无法搜索，请稍后重试。</p>}
+        {current && !current.status && !hits.length && <p className="full-text-search-empty">没有找到包含“{text}”的笔记。</p>}
         {hits.map((hit, index) => <button
           type="button"
           role="option"
           id={`full-text-hit-${hit.page.id}`}
           key={hit.page.id}
+          ref={index === active ? selectedRef : undefined}
           aria-selected={index === active}
           className={index === active ? 'selected' : undefined}
-          onMouseEnter={() => setActive(index)}
+          onMouseMove={() => setActive(index)}
           onClick={() => choose(hit)}
         >
           <span className="full-text-hit-title">{highlightText(hit.page.title || '无标题', hit.terms)}</span>
@@ -124,7 +165,13 @@ export function FullTextSearch({ initialQuery = '', search, notebookName, onOpen
           <small>{[notebookName(hit.page.sectionId ?? ''), hit.page.kind === 'task' ? '待办' : ''].filter(Boolean).join(' · ')}</small>
         </button>)}
       </div>
-      <footer className="full-text-search-footer">{searching ? '正在搜索…' : hits.length ? `${hits.length} 篇笔记 · ↑↓ 选择 · 回车打开` : ' '}</footer>
+      <footer className="full-text-search-footer">
+        <span role="status">{searching ? '正在搜索…' : hits.length ? `${current?.next !== undefined ? '已显示 ' : ''}${hits.length} 篇笔记 · ↑↓ 选择 · 回车打开` : ' '}</span>
+        {current?.status === 'retry' && <span role="alert">加载失败</span>}
+        {current?.next !== undefined && <button type="button" disabled={current.status === 'loadingMore'} onClick={() => void loadMore()}>
+          {current.status === 'loadingMore' ? '加载中…' : current.status === 'retry' ? '重试' : '加载更多'}
+        </button>}
+      </footer>
     </section>
   </div>
 }

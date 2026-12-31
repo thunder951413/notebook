@@ -100,3 +100,81 @@ test('requires an explicit second confirmation before running a dangerous comman
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认删除' }))
   expect(run).toHaveBeenCalledOnce()
 })
+
+test('opening a 10k-page palette only formats the first screen and never indexes previews', async () => {
+  const readPreview = vi.fn(() => '远端摘要')
+  const openPage = vi.fn()
+  const byId = new Map(Array.from({ length: 10_000 }, (_, i) => [String(i), {
+    id: String(i), sectionId: 's', title: '记录 ' + i, updatedLabel: '', tags: [],
+    get preview() { return readPreview() },
+  }]))
+  const items: PaletteItem[] = [{ id: 'command:test', group: 'command', title: '打开设置', run: vi.fn() }]
+  const pages = { byId, sectionNames: new Map([['s', '测试']]), recentIds: ['500', '800'], openPage }
+  const searchPageIds = vi.fn().mockResolvedValue([])
+  const view = render(<CommandPalette open items={items} pages={pages} searchPageIds={searchPageIds} onClose={vi.fn()} />)
+  expect(screen.getAllByRole('option')).toHaveLength(11)
+  expect(screen.getAllByRole('option')[1]).toHaveTextContent('记录 800')
+  expect(readPreview).not.toHaveBeenCalled()
+  expect(searchPageIds).not.toHaveBeenCalled()
+  view.rerender(<CommandPalette open items={[...items]} pages={pages} searchPageIds={searchPageIds} onClose={vi.fn()} />)
+  expect(readPreview).not.toHaveBeenCalled()
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '记录 9999' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(openPage).toHaveBeenCalledWith('9999')
+  view.unmount()
+})
+
+test('palette looks up tags, sections, single characters and full-body matches outside the recent list', async () => {
+  const byId = new Map(Array.from({ length: 32 }, (_, i) => [String(i), {
+    id: String(i), sectionId: i === 31 ? 'rare' : 's', title: i === 31 ? '特别笔记' : '记录 ' + i, updatedLabel: '',
+    tags: i === 31 ? ['手账计划'] : [], preview: i === 31 ? '星空探索计划' : '',
+  }]))
+  const pages = { byId, sectionNames: new Map([['rare', '散文']]), recentIds: [], openPage: vi.fn() }
+  const searchPageIds = vi.fn(async (q: string) => q === '深处目标' ? ['31', '31', 'private'] : [])
+  render(<CommandPalette open items={[]} pages={pages} searchPageIds={searchPageIds} onClose={vi.fn()} />)
+  const input = screen.getByRole('textbox')
+  for (const q of ['特', '手账', '散文', '星空', '深处目标']) {
+    fireEvent.change(input, { target: { value: q } })
+    expect(await screen.findByRole('option')).toHaveTextContent('特别笔记')
+  }
+  fireEvent.change(input, { target: { value: '"星空计划"' } })
+  expect(screen.queryByRole('option')).toBeNull()
+  await waitFor(() => expect(searchPageIds).toHaveBeenCalledWith('"星空计划"', expect.any(AbortSignal)))
+  expect(screen.queryByRole('option')).toBeNull()
+})
+
+test('palette never uses a previous scope or query to open a stale result', async () => {
+  const run = vi.fn()
+  const item: PaletteItem = { id: 'page:private', title: '仅解锁后可见', group: 'page', run }
+  const unlocked = vi.fn().mockResolvedValue(['private'])
+  const locked = vi.fn().mockResolvedValue([])
+  const view = render(<CommandPalette open items={[item]} searchPageIds={unlocked} onClose={vi.fn()} />)
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '正文关键词' } })
+  await screen.findByRole('option')
+  view.rerender(<CommandPalette open items={[item]} searchPageIds={locked} onClose={vi.fn()} />)
+  expect(screen.queryByRole('option')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(run).not.toHaveBeenCalled()
+  expect(unlocked.mock.calls[0]?.[1].aborted).toBe(true)
+})
+
+test('a composing palette waits for the committed phrase and distinguishes pending searches from failures', async () => {
+  const search = vi.fn().mockRejectedValue(new Error('unavailable'))
+  const run = vi.fn()
+  const onClose = vi.fn()
+  render(<CommandPalette open items={[{ id: 'command:new', title: '新建', group: 'command', run }]} searchPageIds={search} onClose={onClose} />)
+  const input = screen.getByRole('textbox')
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: 'jilu' } })
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+  expect(run).not.toHaveBeenCalled()
+  expect(onClose).not.toHaveBeenCalled()
+  expect(search).not.toHaveBeenCalled()
+  fireEvent.compositionEnd(input, { target: { value: '记录' } })
+  expect(screen.getByRole('status')).toHaveTextContent('正在搜索')
+  expect(await screen.findByText(/暂时无法搜索正文/)).toBeInTheDocument()
+  expect(search).toHaveBeenCalledExactlyOnceWith('记录', expect.any(AbortSignal))
+})

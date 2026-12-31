@@ -14,7 +14,19 @@ export const SEARCH_INDEX_CHUNK_SIZE = 24
 const SEARCH_READ_BATCH = 96
 /** Past this many changed pages a full rebuild is cheaper than refreshing them one by one. */
 const SEARCH_REFRESH_LIMIT = 300
-const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+// WebKit throttles even zero-delay timers in background windows. A posted
+// message still yields to pending input/abort events without a timer clamp.
+const yieldToEventLoop = () => new Promise<void>((resolve) => {
+  if (typeof MessageChannel === 'undefined') { setTimeout(resolve, 0); return }
+  const { port1, port2 } = new MessageChannel()
+  port1.addEventListener('message', () => {
+    port1.close()
+    port2.close()
+    resolve()
+  }, { once: true })
+  port1.start()
+  port2.postMessage(null)
+})
 
 export const normalizeSearch = (value: string) => value.trim().toLocaleLowerCase()
 // Dictionary-based word segmentation (ICU, the jieba-like segmenter built
@@ -52,7 +64,6 @@ export interface SearchCacheEntry {
 }
 
 const normalizeHaystack = (value: string) => value.normalize('NFKC').toLocaleLowerCase()
-const pageHeaderHaystack = (page: Page) => normalizeHaystack(`${page.title}\n${page.preview}`)
 
 /**
  * What the repository needs from full-text search. `SearchCache` keeps the
@@ -65,9 +76,9 @@ export interface SearchIndex {
   refresh(workspaceId: string, pageIds: Iterable<string>, db: SearchDatabase): Promise<void>
   invalidate(workspaceId: string): void
   close(): void
-  search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal): Promise<Page[]>
+  search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<Page[]>
   candidates(db: SearchDatabase, workspaceId: string, query: string, limit?: number): Promise<Page[]>
-  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<SearchHit[]>
+  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>, offset?: number): Promise<SearchHit[]>
 }
 
 type QueuedMutation = (entry: SearchCacheEntry) => Promise<void> | void
@@ -126,16 +137,16 @@ export class SearchCache implements SearchIndex {
     entry.bodies.delete(pageId)
   }
 
-  search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal) {
-    return searchWorkspaceWith(db, this, workspaceId, query, limit, signal)
+  search(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
+    return searchWorkspaceWith(db, this, workspaceId, query, limit, signal, lockedSections)
   }
 
   candidates(db: SearchDatabase, workspaceId: string, query: string, limit?: number) {
     return searchWorkspaceCandidatesWith(db, this, workspaceId, query, limit)
   }
 
-  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
-    return searchWorkspaceHitsWith(db, this, workspaceId, query, limit, signal, lockedSections)
+  hits(db: SearchDatabase, workspaceId: string, query: string, limit?: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>, offset?: number) {
+    return searchWorkspaceHitsWith(db, this, workspaceId, query, limit, signal, lockedSections, offset)
   }
 
   /**
@@ -294,7 +305,7 @@ async function exactMatchesFor(entry: SearchCacheEntry, query: string, signal?: 
   for (const page of entry.pages) {
     const title = normalizeHaystack(page.title)
     const rank = title === needle ? 2 : title.includes(needle) ? 1 : 0
-    if (rank || pageHeaderHaystack(page).includes(needle) || entry.bodies.get(page.id)?.normalized.includes(needle)) {
+    if (rank || normalizeHaystack(page.preview).includes(needle) || entry.bodies.get(page.id)?.normalized.includes(needle)) {
       matches.push({ page, rank })
     }
     if (performance.now() - lastYield >= 8) {
@@ -378,9 +389,25 @@ async function queryIndex(entry: SearchCacheEntry, query: string, exact?: Readon
   return index
 }
 
-async function rankedPages(entry: SearchCacheEntry, query: string, limit: number, signal?: AbortSignal) {
+/** Both interactive entry points scope the same snapshot before ranking or limiting it. */
+async function rankedPages(snapshot: SearchCacheEntry, parsed: ReturnType<typeof parseSearchQuery>, limit: number, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
+  if (!parsed.terms.length || limit <= 0) return []
+  // A phrase must be contiguous in one field. For a phrase-only query the
+  // literal pass below checks the first phrase and supplies the title ranking.
+  const literalOnly = !parsed.words.length
+  const query = literalOnly ? parsed.phrases[0]! : parsed.words.join(' ')
+  const required = parsed.phrases.slice(literalOnly ? 1 : 0).map(normalizeHaystack)
+  const entry = lockedSections || required.length ? {
+    ...snapshot,
+    pages: snapshot.pages.filter((page) => {
+      if (lockedSections && (page.locked || lockedSections.has(page.sectionId ?? ''))) return false
+      return required.every(phrase => normalizeHaystack(page.title).includes(phrase)
+        || normalizeHaystack(page.preview).includes(phrase)
+        || snapshot.bodies.get(page.id)?.normalized.includes(phrase))
+    }),
+  } : snapshot
   const exact = await exactMatchesFor(entry, query, signal)
-  if (exact.length >= limit) return exact.slice(0, limit)
+  if (literalOnly || exact.length >= limit) return exact.slice(0, limit)
   // Let the worker receive a queued cancellation before doing fuzzy work,
   // even when the literal pass was fast enough to finish in one turn.
   if (signal && entry.pages.length >= SEARCH_INDEX_CHUNK_SIZE) await yieldToEventLoop()
@@ -405,11 +432,11 @@ async function rankedPages(entry: SearchCacheEntry, query: string, limit: number
   return exact
 }
 
-export async function searchWorkspaceWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 50, signal?: AbortSignal): Promise<Page[]> {
+export async function searchWorkspaceWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 50, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<Page[]> {
   signal?.throwIfAborted()
   const entry = await searchIndex.get(workspaceId, db)
   signal?.throwIfAborted()
-  return rankedPages(entry, query, limit, signal)
+  return rankedPages(entry, parseSearchQuery(query), limit, signal, lockedSections)
 }
 
 async function referenceCandidates(entry: SearchCacheEntry, query: string): Promise<Page[]> {
@@ -462,14 +489,23 @@ export function markdownToPlainText(markdown: string) {
     .trim()
 }
 
-/** Query words; quotes group a phrase. */
-export function searchQueryTerms(query: string) {
+/** Keep the original order for highlighting and retain which terms require a literal match. */
+export function parseSearchQuery(query: string) {
   const terms: string[] = []
-  for (const match of query.matchAll(/"([^"]+)"|(\S+)/g)) {
-    const term = (match[1] ?? match[2] ?? '').trim()
-    if (term) terms.push(term)
+  const phrases: string[] = []
+  const words: string[] = []
+  for (const match of query.matchAll(/"([^"]*)"|“([^”]*)”|＂([^＂]*)＂|([^\s"“＂]+)/gu)) {
+    const term = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').trim()
+    if (!term) continue
+    terms.push(term)
+    if (match[4] === undefined) phrases.push(term)
+    else words.push(term)
   }
-  return terms
+  return { terms, phrases, words }
+}
+
+export function searchQueryTerms(query: string) {
+  return parseSearchQuery(query).terms
 }
 
 /** Terms present in `text`; long CJK terms fall back to their bigrams. */
@@ -511,18 +547,17 @@ function excerpt(text: string, lower: string, terms: string[], radius: number) {
 }
 
 /** Ranked full-text hits with highlighted excerpts. */
-export async function searchWorkspaceHitsWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 30, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<SearchHit[]> {
+export async function searchWorkspaceHitsWith(db: SearchDatabase, searchIndex: SearchCache, workspaceId: string, query: string, limit = 30, signal?: AbortSignal, lockedSections?: ReadonlySet<string>, offset = 0): Promise<SearchHit[]> {
   signal?.throwIfAborted()
-  const terms = searchQueryTerms(query)
-  if (!terms.length) return []
+  const parsed = parseSearchQuery(query)
+  const { terms } = parsed
+  if (!terms.length || limit <= 0) return []
   const entry = await searchIndex.get(workspaceId, db)
   signal?.throwIfAborted()
-  // Apply the lock before ranking and clipping so hidden hits cannot
-  // displace visible notes or send their excerpts to the window.
-  const visible = lockedSections
-    ? { ...entry, pages: entry.pages.filter((page) => !page.locked && !lockedSections.has(page.sectionId ?? '')) }
-    : entry
-  const pages = await rankedPages(visible, terms.join(' '), limit, signal)
+  // Excerpt and transfer only the requested window, not every preceding page.
+  const start = Math.max(0, offset)
+  const ranked = await rankedPages(entry, parsed, start + limit, signal, lockedSections)
+  const pages = ranked.slice(start)
   signal?.throwIfAborted()
   const hits: SearchHit[] = []
   let lastYield = performance.now()

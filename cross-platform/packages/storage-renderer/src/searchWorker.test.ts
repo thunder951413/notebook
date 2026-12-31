@@ -38,19 +38,31 @@ class FakeWorker {
   private readonly listeners = { message: [] as Array<(event: MessageEvent<SearchWorkerResponse>) => void>, error: [] as Array<(event: ErrorEvent) => void> }
   readonly received: SearchWorkerRequest[] = []
   terminated = false
-  private readonly handle = createSearchWorkerHandler((message) => setTimeout(() => this.listeners.message.forEach((listener) => listener({ data: structuredClone(message) } as MessageEvent<SearchWorkerResponse>)), 0))
+  // Deliver requests and aborts as posted messages, just like the browser.
+  // A timer-based fake races the worker's own message queue.
+  private readonly channel = new MessageChannel()
+  private readonly handle = createSearchWorkerHandler(message => this.channel.port2.postMessage(message))
+  constructor() {
+    this.channel.port1.addEventListener('message', event => this.listeners.message.forEach(listener => listener(event)))
+    this.channel.port2.addEventListener('message', event => this.handle(event.data))
+    this.channel.port1.start()
+    this.channel.port2.start()
+  }
   addEventListener(type: 'message' | 'error', listener: never) { (this.listeners[type] as unknown[]).push(listener) }
   postMessage(message: SearchWorkerRequest) {
     this.received.push(message)
-    const copy = structuredClone(message)
-    if (copy.type === 'close') {
-      this.handle(copy)
+    if (message.type === 'close') {
+      this.handle(message)
       return
     }
-    setTimeout(() => this.handle(copy), 0)
+    this.channel.port1.postMessage(message)
   }
   fail() { this.listeners.error.forEach((listener) => listener({ preventDefault() {} } as ErrorEvent)) }
-  terminate() { this.terminated = true }
+  terminate() {
+    this.terminated = true
+    this.channel.port1.close()
+    this.channel.port2.close()
+  }
 }
 
 const ids = (pages: Array<{ id: string }>) => pages.map((item) => item.id)
@@ -336,4 +348,65 @@ test('aborting a cold hits request promptly drops its reply and the next query s
   index.upsert(page('alpha', 'Alpha'), '观星台')
   expect(await index.hits(db, 'workspace-a', 'lighthouses')).toEqual([])
   expect((await index.hits(db, 'workspace-a', '观星台'))[0]?.snippet).toContain('观星台')
+})
+
+test.each(['worker', 'fallback'])('palette and full-text search rank visible pages before the 50-result cutoff (%s)', async (mode) => {
+  const db = await library()
+  const worker = new FakeWorker()
+  const index = trackIndex(new WorkerSearchIndex(db, () => worker as unknown as Worker))
+  if (mode === 'fallback') worker.fail()
+  const locked = new Set(['hidden-section'])
+  await db.pages.bulkPut(Array.from({ length: 49 }, (_, i) => ({
+    ...page('hidden-' + i, 'lighthouses'),
+    ...(i % 2 ? { locked: true } : { sectionId: 'hidden-section' }),
+  })))
+  const search = () => index.search(db, 'workspace-a', 'lighthouses', 50, undefined, locked)
+  expect(ids(await search())).toEqual(['alpha'])
+  index.upsert({ ...page('fiftieth', 'lighthouses'), locked: true })
+  expect(ids(await search())).toEqual(['alpha'])
+  expect((await index.hits(db, 'workspace-a', 'lighthouses', 50, undefined, locked)).map(hit => hit.page.id)).toEqual(['alpha'])
+  expect(await index.search(db, 'workspace-a', 'lighthouses', 50)).toHaveLength(50)
+  expect(ids(await search())).toEqual(['alpha'])
+})
+
+test('quoted phrases stay mandatory in titles and bodies, even when loose alternatives outrank them', async () => {
+  const db = await library()
+  const index = trackIndex(new WorkerSearchIndex(db, () => new FakeWorker() as unknown as Worker))
+  await db.pages.bulkPut([
+    page('loose', '星空探索计划'), page('partial', '明年计划'), page('title', '星空计划'),
+    page('blue', 'Blue distant comet'), page('mixed', '五月报告'), page('other', '星空计划与其他事项'),
+  ])
+  await db.documents.put({ pageId: 'mixed', schemaVersion: 3, markdown: '远山。'.repeat(5000) + '星空计划 · BLUE COMET', tiptapJson: {}, updatedAt: '' })
+  const hits = (q: string) => index.hits(db, 'workspace-a', q, 50)
+  const matches = async (q: string) => (await hits(q)).map(hit => hit.page.id).sort()
+  for (const quote of ['"星空计划"', '“星空计划”', '＂星空计划＂']) {
+    expect(await matches(quote)).toEqual(['mixed', 'other', 'title'])
+    expect(ids(await index.search(db, 'workspace-a', quote, 50)).sort()).toEqual(['mixed', 'other', 'title'])
+    expect((await hits(quote))[0]?.page.id).toBe('title')
+  }
+  expect(await matches('"blue comet"')).toEqual(['mixed'])
+  expect(await matches('"星空计划" "blue comet"')).toEqual(['mixed'])
+  expect(await matches('"星空计划" 五月报告')).toEqual(['mixed'])
+  expect(await matches('"星空计划" "从未出现"')).toEqual([])
+  expect(await matches('星空计划')).toContain('partial')
+  const [hit] = await hits('"blue comet"')
+  expect(hit?.terms).toEqual(['blue comet'])
+  expect(hit?.snippet).toContain('BLUE COMET')
+  index.upsert(page('mixed', '五月报告'), 'only blue')
+  expect(await matches('"blue comet"')).toEqual([])
+})
+
+test('successive pages of hits include every visible result once and skip private hits before the offset', async () => {
+  const db = await library()
+  const index = trackIndex(new WorkerSearchIndex(db, () => new FakeWorker() as unknown as Worker))
+  await db.pages.bulkPut([
+    ...Array.from({ length: 159 }, (_, i) => page('item-' + i, '周报摘录第' + i + '篇')),
+    { ...page('private', '周报摘录'), sectionId: 'secret' },
+  ])
+  const get = (offset: number) => index.hits(db, 'workspace-a', '周报摘录', 41, undefined, new Set(['secret']), offset)
+  const windows = await Promise.all([0, 40, 80, 120, 159].map(get))
+  expect(windows.map(rows => rows.length)).toEqual([41, 41, 41, 39, 0])
+  const pages = windows.flatMap(rows => rows.slice(0, 40).map(hit => hit.page.id))
+  expect(pages).toHaveLength(159)
+  expect(new Set(pages)).toEqual(new Set(Array.from({ length: 159 }, (_, i) => 'item-' + i)))
 })

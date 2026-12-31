@@ -7,7 +7,7 @@ export { isSupportedSyncEntityType, MAX_QUARANTINE_ITEMS } from './repository/sy
 export type { QuarantineReason, SyncOutboxItem, SyncQuarantineItem } from './database'
 export { NotebookRendererDatabase, MAX_AUTOSAVE_REVISIONS_PER_PAGE, MAX_EDITOR_CACHE_BYTES, MAX_PINNED_REVISIONS_PER_PAGE, MAX_REVISIONS_PER_PAGE } from './database'
 export { preserveChangesSinceSnapshot } from './rebase'
-export { markdownToPlainText, matchedTerms, searchQueryTerms, searchSnippet, searchTokenize, type SearchHit } from './search'
+export { markdownToPlainText, matchedTerms, parseSearchQuery, searchQueryTerms, searchSnippet, searchTokenize, type SearchHit } from './search'
 
 /**
  * The renderer's IndexedDB repository. Responsibilities are layered in
@@ -168,8 +168,8 @@ export class DexieNotebookRepository extends TransferRepository implements Noteb
       if (invalidatedWorkspaceId) this.searchIndex.invalidate(invalidatedWorkspaceId)
     })
   }
-  async searchWorkspace(workspaceId: UUID, query: string, limit = 50, signal?: AbortSignal): Promise<Page[]> {
-    return this.searchIndex.search(this.db, workspaceId, query, limit, signal)
+  async searchWorkspace(workspaceId: UUID, query: string, limit = 50, signal?: AbortSignal, lockedSections?: ReadonlySet<string>): Promise<Page[]> {
+    return this.searchIndex.search(this.db, workspaceId, query, limit, signal, lockedSections)
   }
 
   /**
@@ -182,7 +182,7 @@ export class DexieNotebookRepository extends TransferRepository implements Noteb
   }
 
   /** Full-text hits with excerpts for the search panel (title, preview and body). */
-  async searchWorkspaceHits(workspaceId: UUID, query: string, limit = 30, signal?: AbortSignal, lockedSections?: ReadonlySet<string>) {
-    return this.searchIndex.hits(this.db, workspaceId, query, limit, signal, lockedSections)
+  async searchWorkspaceHits(workspaceId: UUID, query: string, limit = 30, signal?: AbortSignal, lockedSections?: ReadonlySet<string>, offset = 0) {
+    return this.searchIndex.hits(this.db, workspaceId, query, limit, signal, lockedSections, offset)
   }
 }

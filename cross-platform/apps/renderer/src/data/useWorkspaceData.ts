@@ -705,17 +705,18 @@ export function useWorkspaceData() {
   }, [])
   const getAssetContent = useCallback((assetId: string) => repository.getAssetContent(assetId), [])
   const searchWorkspace = useCallback(async (query: string, limit?: number, includeLocked = false, signal?: AbortSignal) => {
-    const results = await repository.searchWorkspace(WORKSPACE_ID, query, includeLocked ? limit : undefined, signal)
+    if (initialLoad !== 'ready') return []
+    const results = await repository.searchWorkspace(WORKSPACE_ID, query, limit, signal, includeLocked ? undefined : privateSectionIds)
     const visible = includeLocked ? results : results.filter((page) => !page.locked && !privateSectionIds.has(page.sectionId ?? ''))
     return limit == null ? visible : visible.slice(0, limit)
-  }, [privateSectionIds])
+  }, [initialLoad, privateSectionIds])
   // The panel accepts input immediately. Do not query with an empty privacy
   // scope while the first workspace snapshot is still loading.
   const searchWorkspaceHits = useMemo(() => {
     if (initialLoad === 'loading') return undefined
-    return async (query: string, includeLocked = false, signal?: AbortSignal) => {
+    return async (query: string, includeLocked = false, signal?: AbortSignal, limit = 40, offset = 0) => {
       if (initialLoad === 'failed') throw new Error('工作区尚未加载')
-      const hits = await repository.searchWorkspaceHits(WORKSPACE_ID, query, 40, signal, includeLocked ? undefined : privateSectionIds)
+      const hits = await repository.searchWorkspaceHits(WORKSPACE_ID, query, limit, signal, includeLocked ? undefined : privateSectionIds, offset)
       return includeLocked ? hits : hits.filter(({ page }) => !page.locked && !privateSectionIds.has(page.sectionId ?? ''))
     }
   }, [initialLoad, privateSectionIds])
